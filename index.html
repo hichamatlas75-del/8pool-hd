@@ -32,6 +32,9 @@
     <!-- Centre : Statut & Contrôles -->
     <div class="flex flex-col items-center justify-center shrink-0 px-1">
       <div class="flex items-center gap-1.5">
+        <button id="btn-style" class="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-amber-600 hover:bg-amber-500 transition shadow" title="Basculer US 8-Ball / Classique Rouge & Jaune">
+          Rouge/Jaune
+        </button>
         <button id="btn-mode" class="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 transition shadow" title="Changer de mode">
           VS IA
         </button>
@@ -42,7 +45,7 @@
           🔄
         </button>
       </div>
-      <div id="status-banner" class="text-[11px] font-semibold text-amber-300 mt-1 text-center truncate max-w-[180px] sm:max-w-[260px]">
+      <div id="status-banner" class="text-[11px] font-semibold text-amber-300 mt-1 text-center truncate max-w-[200px] sm:max-w-[280px]">
         Casse — À Joueur 1
       </div>
     </div>
@@ -64,12 +67,11 @@
 
   <!-- ZONE DE JEU PRINCIPALE -->
   <main class="relative flex-1 w-full flex items-center justify-center px-2 py-2 overflow-hidden">
-    <!-- Jauge de puissance latérale (style Miniclip) -->
+    <!-- Jauge de puissance latérale -->
     <div id="power-wrapper" class="flex flex-col items-center justify-center mr-2 sm:mr-4 z-10 select-none">
       <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Force</span>
       <div id="power-track" class="relative w-10 sm:w-12 h-52 sm:h-64 rounded-full bg-slate-900/90 border-2 border-white/15 shadow-2xl overflow-hidden cursor-ns-resize touch-none">
         <div id="power-fill" class="absolute top-0 left-0 w-full h-0 bg-gradient-to-b from-emerald-400 via-amber-400 to-red-600 transition-none"></div>
-        <!-- Visuel mini-queue dans la jauge -->
         <div id="power-cue" class="absolute left-1/2 -translate-x-1/2 top-2 w-2.5 h-36 rounded-full bg-gradient-to-b from-sky-400 via-amber-100 to-amber-800 shadow-md pointer-events-none"></div>
       </div>
       <span id="power-pct" class="text-[11px] font-mono font-bold text-amber-400 mt-1">0%</span>
@@ -79,7 +81,6 @@
     <div id="table-container" class="relative flex-1 h-full flex items-center justify-center max-w-[1150px]">
       <canvas id="pool-canvas" class="rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.85)] touch-none cursor-crosshair"></canvas>
 
-      <!-- Notification flottante (Faute / Bille en main / Victoire) -->
       <div id="toast-msg" class="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 px-5 py-2 rounded-full bg-slate-950/90 border border-amber-400/50 text-amber-300 font-bold text-sm shadow-xl opacity-0 transition-opacity duration-300">
         Bille en main !
       </div>
@@ -101,7 +102,6 @@
         <button id="btn-reset-spin" class="text-[10px] text-slate-400 hover:text-white mt-1 underline">Centre</button>
       </div>
 
-      <!-- Boutons de visée fine -->
       <div class="flex flex-col gap-1.5">
         <button id="btn-aim-left" class="w-10 h-9 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/15 text-xs font-bold active:scale-95" title="Viser gauche">↺</button>
         <button id="btn-aim-right" class="w-10 h-9 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/15 text-xs font-bold active:scale-95" title="Viser droite">↻</button>

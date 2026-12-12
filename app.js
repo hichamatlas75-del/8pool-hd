@@ -1,8 +1,8 @@
 /**
  * 8 BALL POOL HD — RENDU CANVAS RETINA, AUDIO WEB AUDIO API & CONTRÔLES
+ * Supporte le mode US (Pleines/Rayées, tapis bleu) et Classique UK (Rouges/Jaunes, tapis vert).
  */
 
-// --- SYNTHÉTISEUR AUDIO PROCÉDURAL (Zéro dépendance externe) ---
 class PoolAudio {
   constructor() {
     this.enabled = true;
@@ -71,6 +71,7 @@ const canvas = document.getElementById('pool-canvas');
 const ctx = canvas.getContext('2d');
 const audio = new PoolAudio();
 
+let gameStyle = 'uk'; // 'uk' = Classique Rouge/Jaune + 8 noire | 'us' = Pleines/Rayées
 let aimAngle = 0;
 let shotPower = 0;
 let isDraggingPower = false;
@@ -159,7 +160,7 @@ window.addEventListener('pointerup', () => {
   isAimingCanvas = false;
 });
 
-// --- JAUGE DE PUISSANCE (GLISSER POUR ARMER, RELÂCHER POUR TIRER) ---
+// --- JAUGE DE PUISSANCE ---
 const powerTrack = document.getElementById('power-track');
 const powerFill = document.getElementById('power-fill');
 const powerCue = document.getElementById('power-cue');
@@ -230,6 +231,14 @@ document.getElementById('btn-reset-spin').addEventListener('click', resetSpin);
 document.getElementById('btn-aim-left').addEventListener('click', () => { aimAngle -= 0.012; });
 document.getElementById('btn-aim-right').addEventListener('click', () => { aimAngle += 0.012; });
 
+// Bouton bascule US 8-Ball / Classique Rouge & Jaune
+document.getElementById('btn-style').addEventListener('click', (e) => {
+  gameStyle = gameStyle === 'uk' ? 'us' : 'uk';
+  e.target.textContent = gameStyle === 'uk' ? 'Rouge/Jaune' : 'US 8-Ball';
+  showToast(gameStyle === 'uk' ? 'Mode Classique : Rouges & Jaunes' : 'Mode US : Pleines & Rayées');
+  updateHUD();
+});
+
 // Boutons HUD
 document.getElementById('btn-sound').addEventListener('click', (e) => {
   audio.enabled = !audio.enabled;
@@ -259,7 +268,11 @@ function updateHUD() {
   p2Card.classList.toggle('border-amber-400', engine.currentPlayer === 2);
   p2Card.classList.toggle('border-transparent', engine.currentPlayer !== 2);
 
-  const label = (g) => g === 'solids' ? 'Pleines' : g === 'stripes' ? 'Rayées' : 'Libre';
+  const label = (g) => {
+    if (!g) return 'Libre';
+    if (gameStyle === 'uk') return g === 'solids' ? 'Rouges' : 'Jaunes';
+    return g === 'solids' ? 'Pleines' : 'Rayées';
+  };
   document.getElementById('p1-group').textContent = label(engine.groups[1]);
   document.getElementById('p2-group').textContent = label(engine.groups[2]);
 
@@ -294,9 +307,14 @@ function renderPlayerBalls(elId, group) {
   for (let n = start; n < start + 7; n++) {
     const b = engine.balls.find(ball => ball.num === n);
     const div = document.createElement('div');
-    div.className = `hud-ball ${n >= 9 ? 'striped' : ''} ${b && b.potted ? 'potted' : ''}`;
-    div.style.backgroundColor = BALL_COLORS[n];
-    div.innerHTML = `<span>${n}</span>`;
+    if (gameStyle === 'uk') {
+      div.className = `hud-ball ${b && b.potted ? 'potted' : ''}`;
+      div.style.backgroundColor = group === 'solids' ? '#dc2626' : '#facc15';
+    } else {
+      div.className = `hud-ball ${n >= 9 ? 'striped' : ''} ${b && b.potted ? 'potted' : ''}`;
+      div.style.backgroundColor = BALL_COLORS[n];
+      div.innerHTML = `<span>${n}</span>`;
+    }
     container.appendChild(div);
   }
 }
@@ -343,18 +361,24 @@ function drawTable() {
     ctx.beginPath(); ctx.arc(CANVAS_W - 22, y, 3, 0, Math.PI * 2); ctx.fill();
   }
 
-  // 2. Bandes en feutre foncé
-  ctx.fillStyle = '#0c4a6e';
+  // 2. Bandes & Tapis (Vert tournoi en mode UK, Bleu tournoi en mode US)
+  const isUK = gameStyle === 'uk';
+  ctx.fillStyle = isUK ? '#064e3b' : '#0c4a6e';
   ctx.fillRect(PAD - 10, PAD - 10, TABLE_W + 20, TABLE_H + 20);
 
-  // 3. Tapis bleu tournoi (éclairage studio radial)
   const feltGrad = ctx.createRadialGradient(
     CANVAS_W / 2, CANVAS_H / 2, 40,
     CANVAS_W / 2, CANVAS_H / 2, 620
   );
-  feltGrad.addColorStop(0, '#0284c7');
-  feltGrad.addColorStop(0.65, '#0369a1');
-  feltGrad.addColorStop(1, '#0c4a6e');
+  if (isUK) {
+    feltGrad.addColorStop(0, '#16a34a');
+    feltGrad.addColorStop(0.65, '#15803d');
+    feltGrad.addColorStop(1, '#14532d');
+  } else {
+    feltGrad.addColorStop(0, '#0284c7');
+    feltGrad.addColorStop(0.65, '#0369a1');
+    feltGrad.addColorStop(1, '#0c4a6e');
+  }
   ctx.fillStyle = feltGrad;
   ctx.fillRect(PAD, PAD, TABLE_W, TABLE_H);
 
@@ -397,6 +421,7 @@ function drawTable() {
 
 function drawBall(b) {
   const r = POOL_CONFIG.BALL_R;
+  const isUK = gameStyle === 'uk';
 
   // Ombre portée
   ctx.beginPath();
@@ -409,33 +434,57 @@ function drawBall(b) {
   ctx.arc(b.x, b.y, r, 0, Math.PI * 2);
   ctx.clip();
 
-  if (b.isStripe) {
-    // Base blanche + bande centrale colorée
-    ctx.fillStyle = '#f8fafc';
+  if (isUK) {
+    // Mode Classique : Rouges (1-7), Jaunes (9-15), Noire (8), Blanche (0)
+    let fill = '#f8fafc';
+    if (b.num >= 1 && b.num <= 7) fill = '#dc2626';
+    else if (b.num >= 9 && b.num <= 15) fill = '#facc15';
+    else if (b.num === 8) fill = '#111827';
+
+    ctx.fillStyle = fill;
     ctx.fillRect(b.x - r, b.y - r, r * 2, r * 2);
-    ctx.translate(b.x, b.y);
-    ctx.rotate(b.rotAngle);
-    ctx.fillStyle = b.color;
-    ctx.fillRect(-r, -r * 0.56, r * 2, r * 1.12);
-    ctx.rotate(-b.rotAngle);
-    ctx.translate(-b.x, -b.y);
+
+    // Seule la bille noire 8 porte un numéro
+    if (b.num === 8) {
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, r * 0.48, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 10px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('8', b.x, b.y + 0.5);
+    }
   } else {
-    ctx.fillStyle = b.color;
-    ctx.fillRect(b.x - r, b.y - r, r * 2, r * 2);
-  }
+    // Mode US 8-Ball : Pleines & Rayées numérotées
+    if (b.isStripe) {
+      ctx.fillStyle = '#f8fafc';
+      ctx.fillRect(b.x - r, b.y - r, r * 2, r * 2);
+      ctx.translate(b.x, b.y);
+      ctx.rotate(b.rotAngle);
+      ctx.fillStyle = b.color;
+      ctx.fillRect(-r, -r * 0.56, r * 2, r * 1.12);
+      ctx.rotate(-b.rotAngle);
+      ctx.translate(-b.x, -b.y);
+    } else {
+      ctx.fillStyle = b.color;
+      ctx.fillRect(b.x - r, b.y - r, r * 2, r * 2);
+    }
 
-  // Pastille blanche et numéro
-  if (b.num > 0) {
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, r * 0.48, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
+    if (b.num > 0) {
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, r * 0.48, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
 
-    ctx.fillStyle = '#0f172a';
-    ctx.font = 'bold 9.5px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(b.num, b.x, b.y + 0.5);
+      ctx.fillStyle = '#0f172a';
+      ctx.font = 'bold 9.5px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(b.num, b.x, b.y + 0.5);
+    }
   }
 
   // Effet 3D sphérique (ombre + reflet spéculaire)
@@ -491,7 +540,7 @@ function drawAimAndCue() {
   }
   ctx.restore();
 
-  // 2. Queue de billard HD (recule selon la force)
+  // 2. Queue de billard HD
   const pullback = 20 + shotPower * 95;
   const cueLen = 310;
 
@@ -499,19 +548,15 @@ function drawAimAndCue() {
   ctx.translate(cue.x, cue.y);
   ctx.rotate(aimAngle);
 
-  // Ombre de la queue
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.fillRect(-pullback - cueLen, 4, cueLen, 7);
 
-  // Procédé bleu (craie)
   ctx.fillStyle = '#38bdf8';
   ctx.fillRect(-pullback - 6, -3, 6, 6);
 
-  // Virole blanche
   ctx.fillStyle = '#f8fafc';
   ctx.fillRect(-pullback - 14, -3.2, 8, 6.4);
 
-  // Flèche en érable clair
   const shaftGrad = ctx.createLinearGradient(-pullback - 150, 0, -pullback - 14, 0);
   shaftGrad.addColorStop(0, '#d97706');
   shaftGrad.addColorStop(1, '#fef3c7');
@@ -524,7 +569,6 @@ function drawAimAndCue() {
   ctx.closePath();
   ctx.fill();
 
-  // Fût en ébène + grip
   ctx.fillStyle = '#1e1b4b';
   ctx.beginPath();
   ctx.moveTo(-pullback - 180, -5);
@@ -547,7 +591,6 @@ function loop() {
     if (!b.potted) drawBall(b);
   }
 
-  // Halo vert autour de la blanche en mode "Bille en main"
   if (engine.state === 'BALL_IN_HAND') {
     ctx.beginPath();
     ctx.arc(engine.cueBall.x, engine.cueBall.y, POOL_CONFIG.BALL_R + 7, 0, Math.PI * 2);
@@ -562,7 +605,6 @@ function loop() {
   requestAnimationFrame(loop);
 }
 
-// Enregistrement du Service Worker PWA
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
