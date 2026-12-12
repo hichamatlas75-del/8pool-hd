@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0b132b" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>8 Ball Pool HD — Pro Edition</title>
+  <link rel="manifest" href="manifest.json" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="bg-[#090f1d] text-white overflow-hidden select-none h-screen w-screen flex flex-col justify-between">
+
+  <!-- TOP HUD : Scores, Groupes de billes & Tour -->
+  <header class="w-full px-3 py-2 bg-gradient-to-b from-slate-950/95 to-slate-900/80 border-b border-white/10 flex items-center justify-between gap-2 z-20 shrink-0">
+    <!-- Joueur 1 -->
+    <div id="p1-card" class="flex items-center gap-2.5 bg-slate-800/80 px-3 py-1.5 rounded-xl border-2 border-amber-400 transition-all min-w-0 flex-1 max-w-[360px]">
+      <div class="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500 to-indigo-700 flex items-center justify-center font-black text-sm shadow-inner shrink-0 border border-white/30">
+        J1
+      </div>
+      <div class="min-w-0 flex-1">
+        <div class="flex items-center justify-between gap-1">
+          <span class="font-bold text-xs sm:text-sm truncate">Joueur 1</span>
+          <span id="p1-group" class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">Libre</span>
+        </div>
+        <div id="p1-balls" class="flex items-center gap-1 mt-1 h-4 overflow-hidden"></div>
+      </div>
+    </div>
+
+    <!-- Centre : Statut & Contrôles -->
+    <div class="flex flex-col items-center justify-center shrink-0 px-1">
+      <div class="flex items-center gap-1.5">
+        <button id="btn-mode" class="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 transition shadow" title="Changer de mode">
+          VS IA
+        </button>
+        <button id="btn-sound" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs transition" title="Son">
+          🔊
+        </button>
+        <button id="btn-restart" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs transition" title="Nouvelle partie">
+          🔄
+        </button>
+      </div>
+      <div id="status-banner" class="text-[11px] font-semibold text-amber-300 mt-1 text-center truncate max-w-[180px] sm:max-w-[260px]">
+        Casse — À Joueur 1
+      </div>
+    </div>
+
+    <!-- Joueur 2 / IA -->
+    <div id="p2-card" class="flex items-center flex-row-reverse gap-2.5 bg-slate-800/80 px-3 py-1.5 rounded-xl border-2 border-transparent transition-all min-w-0 flex-1 max-w-[360px]">
+      <div class="w-9 h-9 rounded-full bg-gradient-to-br from-rose-500 to-red-700 flex items-center justify-center font-black text-sm shadow-inner shrink-0 border border-white/30">
+        IA
+      </div>
+      <div class="min-w-0 flex-1 text-right">
+        <div class="flex items-center flex-row-reverse justify-between gap-1">
+          <span id="p2-name" class="font-bold text-xs sm:text-sm truncate">IA Pro</span>
+          <span id="p2-group" class="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-700 text-slate-300">Libre</span>
+        </div>
+        <div id="p2-balls" class="flex items-center justify-end gap-1 mt-1 h-4 overflow-hidden"></div>
+      </div>
+    </div>
+  </header>
+
+  <!-- ZONE DE JEU PRINCIPALE -->
+  <main class="relative flex-1 w-full flex items-center justify-center px-2 py-2 overflow-hidden">
+    <!-- Jauge de puissance latérale (style Miniclip) -->
+    <div id="power-wrapper" class="flex flex-col items-center justify-center mr-2 sm:mr-4 z-10 select-none">
+      <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Force</span>
+      <div id="power-track" class="relative w-10 sm:w-12 h-52 sm:h-64 rounded-full bg-slate-900/90 border-2 border-white/15 shadow-2xl overflow-hidden cursor-ns-resize touch-none">
+        <div id="power-fill" class="absolute top-0 left-0 w-full h-0 bg-gradient-to-b from-emerald-400 via-amber-400 to-red-600 transition-none"></div>
+        <!-- Visuel mini-queue dans la jauge -->
+        <div id="power-cue" class="absolute left-1/2 -translate-x-1/2 top-2 w-2.5 h-36 rounded-full bg-gradient-to-b from-sky-400 via-amber-100 to-amber-800 shadow-md pointer-events-none"></div>
+      </div>
+      <span id="power-pct" class="text-[11px] font-mono font-bold text-amber-400 mt-1">0%</span>
+    </div>
+
+    <!-- Canvas de la table HD -->
+    <div id="table-container" class="relative flex-1 h-full flex items-center justify-center max-w-[1150px]">
+      <canvas id="pool-canvas" class="rounded-2xl shadow-[0_20px_60px_rgba(0,0,0,0.85)] touch-none cursor-crosshair"></canvas>
+
+      <!-- Notification flottante (Faute / Bille en main / Victoire) -->
+      <div id="toast-msg" class="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 px-5 py-2 rounded-full bg-slate-950/90 border border-amber-400/50 text-amber-300 font-bold text-sm shadow-xl opacity-0 transition-opacity duration-300">
+        Bille en main !
+      </div>
+    </div>
+
+    <!-- Contrôleur d'Effet (Spin) + Réglage fin -->
+    <div class="flex flex-col items-center justify-center ml-2 sm:ml-4 gap-3 z-10">
+      <div class="flex flex-col items-center">
+        <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Effet</span>
+        <div id="spin-pad" class="relative w-14 h-14 sm:w-16 sm:h-16 rounded-full bg-gradient-to-br from-white via-slate-100 to-slate-300 border-2 border-slate-500 shadow-inner cursor-pointer touch-none">
+          <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div class="w-full h-[1px] bg-slate-400/40"></div>
+          </div>
+          <div class="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div class="h-full w-[1px] bg-slate-400/40"></div>
+          </div>
+          <div id="spin-dot" class="absolute w-3.5 h-3.5 rounded-full bg-red-600 border-2 border-white shadow -translate-x-1/2 -translate-y-1/2 left-1/2 top-1/2 pointer-events-none"></div>
+        </div>
+        <button id="btn-reset-spin" class="text-[10px] text-slate-400 hover:text-white mt-1 underline">Centre</button>
+      </div>
+
+      <!-- Boutons de visée fine -->
+      <div class="flex flex-col gap-1.5">
+        <button id="btn-aim-left" class="w-10 h-9 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/15 text-xs font-bold active:scale-95" title="Viser gauche">↺</button>
+        <button id="btn-aim-right" class="w-10 h-9 rounded-lg bg-slate-800/90 hover:bg-slate-700 border border-white/15 text-xs font-bold active:scale-95" title="Viser droite">↻</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- MODAL DE FIN DE PARTIE -->
+  <div id="gameover-modal" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="bg-slate-900 border border-amber-400/40 rounded-2xl p-6 max-w-sm w-full text-center shadow-2xl">
+      <div class="text-4xl mb-2">🏆</div>
+      <h2 id="winner-title" class="text-2xl font-black text-amber-400 mb-1">Victoire !</h2>
+      <p id="winner-reason" class="text-sm text-slate-300 mb-5">Bille 8 empochée avec succès.</p>
+      <button id="btn-play-again" class="w-full py-3 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 font-bold text-white shadow-lg transition">
+        Rejouer une partie
+      </button>
+    </div>
+  </div>
+
+  <script src="engine.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
