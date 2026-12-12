@@ -364,6 +364,12 @@ const profile = new PlayerProfile();
 
 let gameStyle = 'uk';
 let aimAngle = 0;
+let targetAimAngle = 0;
+let activeAimPointerId = null;
+let lastAimPointerAngle = 0;
+let aimDragDistance = 0;
+let aimDownPos = null;
+let fineAimDir = 0; // -1 (gauche), 0 (neutre), 1 (droite)
 let shotPower = 0;
 let isDraggingPower = false;
 let powerUiReady = false;
@@ -614,6 +620,12 @@ function triggerSmoothStrike(angle, power, sx, sy, gameId = engine.gameId) {
   };
 }
 
+function normalizeAngleDiff(diff) {
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return diff;
+}
+
 canvas.addEventListener('pointerdown', (e) => {
   if (isUserPaused || isBackgroundPaused || strikeAnim || (engine.vsAI && engine.currentPlayer === 2)) return;
   e.preventDefault();
@@ -631,7 +643,13 @@ canvas.addEventListener('pointerdown', (e) => {
 
   if (engine.state === 'AIMING') {
     isAimingCanvas = true;
-    aimAngle = Math.atan2(pos.y - engine.cueBall.y, pos.x - engine.cueBall.x);
+    activeAimPointerId = e.pointerId;
+    aimDragDistance = 0;
+    aimDownPos = pos;
+    lastAimPointerAngle = Math.atan2(pos.y - engine.cueBall.y, pos.x - engine.cueBall.x);
+    if (canvas.setPointerCapture) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    }
   }
 });
 
@@ -647,17 +665,58 @@ window.addEventListener('pointermove', (e) => {
   }
 
   if (isAimingCanvas && engine.state === 'AIMING' && !strikeAnim) {
+    if (activeAimPointerId !== null && e.pointerId !== activeAimPointerId) return;
+    e.preventDefault();
     const pos = getCanvasCoords(e.clientX, e.clientY);
-    aimAngle = Math.atan2(pos.y - engine.cueBall.y, pos.x - engine.cueBall.x);
+    const dx = pos.x - engine.cueBall.x;
+    const dy = pos.y - engine.cueBall.y;
+    const distFromCue = Math.hypot(dx, dy);
+
+    if (aimDownPos) {
+      aimDragDistance = Math.max(aimDragDistance, Math.hypot(pos.x - aimDownPos.x, pos.y - aimDownPos.y));
+    }
+
+    // Zone morte très proche du centre de la blanche pour éviter les rotations brutales
+    if (distFromCue < 18) return;
+
+    const currentPointerAngle = Math.atan2(dy, dx);
+    const delta = normalizeAngleDiff(currentPointerAngle - lastAimPointerAngle);
+    lastAimPointerAngle = currentPointerAngle;
+
+    // Sensibilité adaptative façon 8 Ball Pool :
+    // - mouvement lent / précis -> micro-précision
+    // - mouvement rapide -> rotation fluide 1:1
+    const absDelta = Math.abs(delta);
+    const sensitivity = absDelta < 0.015 ? 0.45 : (absDelta < 0.04 ? 0.72 : 1.0);
+    targetAimAngle += delta * sensitivity;
   }
+}, { passive: false });
+
+window.addEventListener('pointerup', (e) => {
+  if (!isAimingCanvas) return;
+  if (activeAimPointerId !== null && e.pointerId !== activeAimPointerId) return;
+
+  // Tap court sans glisser (< 8px) : oriente doucement la canne vers la cible touchée
+  if (aimDragDistance < 8 && aimDownPos && engine.state === 'AIMING' && !strikeAnim) {
+    const dist = Math.hypot(aimDownPos.x - engine.cueBall.x, aimDownPos.y - engine.cueBall.y);
+    if (dist >= 20) {
+      targetAimAngle = Math.atan2(aimDownPos.y - engine.cueBall.y, aimDownPos.x - engine.cueBall.x);
+    }
+  }
+
+  isAimingCanvas = false;
+  activeAimPointerId = null;
+  aimDownPos = null;
 });
 
-window.addEventListener('pointerup', () => { isAimingCanvas = false; });
 window.addEventListener('pointercancel', () => {
   isAimingCanvas = false;
+  activeAimPointerId = null;
+  aimDownPos = null;
   isDraggingPower = false;
   activePowerPointerId = null;
   draggingSpin = false;
+  fineAimDir = 0;
   updatePowerUI(0);
 });
 
@@ -783,14 +842,22 @@ document.getElementById('btn-reset-spin').addEventListener('click', () => {
   resetSpin();
 });
 
-document.getElementById('btn-aim-left').addEventListener('click', () => {
-  if (isUserPaused || isBackgroundPaused || strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
-  aimAngle -= 0.01;
-});
-document.getElementById('btn-aim-right').addEventListener('click', () => {
-  if (isUserPaused || isBackgroundPaused || strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
-  aimAngle += 0.01;
-});
+function bindFineAimButton(elId, dir) {
+  const btn = document.getElementById(elId);
+  if (!btn) return;
+  btn.addEventListener('pointerdown', (e) => {
+    if (isUserPaused || isBackgroundPaused || strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
+    e.preventDefault();
+    fineAimDir = dir;
+    targetAimAngle += dir * 0.004; // Micro-ajustement immédiat au clic
+  });
+  const stopFine = () => { if (fineAimDir === dir) fineAimDir = 0; };
+  btn.addEventListener('pointerup', stopFine);
+  btn.addEventListener('pointerleave', stopFine);
+  btn.addEventListener('pointercancel', stopFine);
+}
+bindFineAimButton('btn-aim-left', -1);
+bindFineAimButton('btn-aim-right', 1);
 
 document.getElementById('btn-style').addEventListener('click', (e) => {
   gameStyle = gameStyle === 'uk' ? 'us' : 'uk';
@@ -824,6 +891,7 @@ function setUserPaused(paused) {
     isAimingCanvas = false;
     isDraggingPower = false;
     draggingSpin = false;
+    fineAimDir = 0;
     updatePowerUI(0);
     if (audio.ctx && audio.ctx.state === 'running') {
       audio.ctx.suspend().catch(() => {});
@@ -1161,6 +1229,7 @@ document.addEventListener('visibilitychange', () => {
     isAimingCanvas = false;
     isDraggingPower = false;
     draggingSpin = false;
+    fineAimDir = 0;
     updatePowerUI(0);
     if (audio.ctx && audio.ctx.state === 'running') {
       audio.ctx.suspend().catch(() => {});
@@ -1184,13 +1253,16 @@ function loop(now) {
   const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
 
+  if (fineAimDir !== 0 && engine.state === 'AIMING' && !strikeAnim && !(engine.vsAI && engine.currentPlayer === 2)) {
+    targetAimAngle += fineAimDir * 0.32 * dt; // Rotation micro-précise continue en appui maintenu
+  }
+
   if (aiPlan) {
     if (aiPlan.gameId !== engine.gameId || engine.state !== 'AIMING' || engine.currentPlayer !== 2) {
       aiPlan = null;
     } else {
-      let diff = aiPlan.targetAngle - aimAngle;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
+      targetAimAngle = aiPlan.targetAngle;
+      const diff = normalizeAngleDiff(aiPlan.targetAngle - aimAngle);
       aimAngle += diff * Math.min(1, dt * 8);
       aiPlan.timer -= dt;
       if (aiPlan.timer <= 0) {
@@ -1199,6 +1271,11 @@ function loop(now) {
         triggerSmoothStrike(plan.targetAngle, plan.power, 0, 0, plan.gameId);
       }
     }
+  } else if (engine.state === 'AIMING' && !strikeAnim) {
+    // Lissage angulaire fluide 60-144 FPS (supprime les micro-tremblements du doigt)
+    const diff = normalizeAngleDiff(targetAimAngle - aimAngle);
+    const smoothFactor = 1 - Math.exp(-26 * dt);
+    aimAngle += diff * smoothFactor;
   }
 
   if (strikeAnim) {
