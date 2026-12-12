@@ -22,6 +22,16 @@ const POOL_CONFIG = {
   MAX_SHOT_SPEED: 31
 };
 
+const POOL_RULES = {
+  standard: 'WPA_8BALL',
+  requireRailAfterContact: true,
+  breakMinObjectBallsRail: 4,
+  eightOnBreakClean: 'respot_keep_turn',
+  eightOnBreakFoul: 'respot_foul',
+  xpPerValidPot: 25,
+  coinsPerValidPot: 10
+};
+
 const BALL_COLORS = {
   0:  '#f8fafc',
   1:  '#facc15',
@@ -48,6 +58,10 @@ class PoolEngine {
     this.vsAI = true;
     this.aiDifficulty = 'pro'; // 'easy' | 'pro' | 'master'
     this.accumulator = 0;
+    this.gameId = 0;
+    this.aiTimer = null;
+    this.paused = false;
+    this.pendingAITurn = false;
     this.resetGame();
   }
 
@@ -63,7 +77,47 @@ class PoolEngine {
     ];
   }
 
+  clearAITimer() {
+    if (this.aiTimer !== null) {
+      clearTimeout(this.aiTimer);
+      this.aiTimer = null;
+    }
+  }
+
+  setPaused(isPaused) {
+    this.paused = Boolean(isPaused);
+    if (this.paused) {
+      if (this.aiTimer !== null) {
+        this.clearAITimer();
+        this.pendingAITurn = true;
+      }
+    } else if (this.pendingAITurn && this.vsAI && this.currentPlayer === 2 && this.state === 'AIMING') {
+      this.pendingAITurn = false;
+      this.scheduleAITurn(400);
+    } else {
+      this.pendingAITurn = false;
+    }
+  }
+
+  scheduleAITurn(delay = 600) {
+    this.clearAITimer();
+    if (!this.vsAI || this.currentPlayer !== 2 || this.state !== 'AIMING') return;
+    if (this.paused) {
+      this.pendingAITurn = true;
+      return;
+    }
+    const expectedGameId = this.gameId;
+    this.aiTimer = setTimeout(() => {
+      this.aiTimer = null;
+      if (this.gameId !== expectedGameId || this.paused) return;
+      this.playAITurn(expectedGameId);
+    }, delay);
+  }
+
   resetGame() {
+    this.gameId++;
+    this.clearAITimer();
+    this.pendingAITurn = false;
     this.balls = [];
     this.pottingAnims = [];
     this.currentPlayer = 1;
@@ -72,12 +126,17 @@ class PoolEngine {
     this.state = 'AIMING'; // 'AIMING' | 'MOVING' | 'BALL_IN_HAND' | 'GAME_OVER'
     this.winner = null;
     this.winReason = '';
+    this.errorReason = '';
     this.comboCount = 0;
     this.accumulator = 0;
 
+    this.turnId = 0;
     this.turnPotted = [];
     this.firstHitBall = null;
     this.railHitCount = 0;
+    this.railAfterContactCount = 0;
+    this.breakRailBalls = new Set();
+    this.lastPottedPos = null;
 
     const { PAD, TABLE_H } = POOL_CONFIG;
     this.cueBall = this._createBall(0, PAD + 250, PAD + TABLE_H / 2);
@@ -140,9 +199,13 @@ class PoolEngine {
     this.cueBall.spinX = spinX * speed * 0.14;
     this.cueBall.spinY = spinY * speed * 0.24;
 
+    this.turnId++;
     this.turnPotted = [];
     this.firstHitBall = null;
     this.railHitCount = 0;
+    this.railAfterContactCount = 0;
+    this.breakRailBalls = new Set();
+    this.lastPottedPos = null;
     this.state = 'MOVING';
 
     this._emit('cueStrike', {
@@ -228,30 +291,39 @@ class PoolEngine {
     }
   }
 
+  _pocketBall(b, p) {
+    b.potted = true;
+    b.vx = 0;
+    b.vy = 0;
+    b.spinX = 0;
+    b.spinY = 0;
+    this.turnPotted.push(b.num);
+    if (b.num > 0) {
+      this.lastPottedPos = { x: p.x, y: p.y };
+    }
+
+    this.pottingAnims.push({
+      ball: b,
+      x: b.x,
+      y: b.y,
+      targetX: p.x,
+      targetY: p.y,
+      progress: 0
+    });
+
+    this._emit('pocketed', {
+      x: p.x,
+      y: p.y,
+      ballNum: b.num,
+      player: this.currentPlayer
+    });
+  }
+
   _checkPocket(b) {
     for (const p of this.pockets) {
       const dist = Math.hypot(b.x - p.x, b.y - p.y);
       if (dist < p.r) {
-        b.potted = true;
-        b.vx = 0;
-        b.vy = 0;
-        this.turnPotted.push(b.num);
-
-        this.pottingAnims.push({
-          ball: b,
-          x: b.x,
-          y: b.y,
-          targetX: p.x,
-          targetY: p.y,
-          progress: 0
-        });
-
-        this._emit('pocketed', {
-          x: p.x,
-          y: p.y,
-          ballNum: b.num,
-          player: this.currentPlayer
-        });
+        this._pocketBall(b, p);
         return true;
       }
     }
@@ -265,43 +337,89 @@ class PoolEngine {
     const minY = PAD + BALL_R;
     const maxY = PAD + TABLE_H - BALL_R;
 
+    // B2 : autoriser l'entrée naturelle dans une poche uniquement si la trajectoire va vers son centre
+    let enteringPocket = null;
     for (const p of this.pockets) {
-      if (Math.hypot(b.x - p.x, b.y - p.y) < p.r + BALL_R * 0.65) return;
+      const dx = p.x - b.x;
+      const dy = p.y - b.y;
+      if (Math.hypot(dx, dy) < p.r + BALL_R * 0.65) {
+        if (dx * b.vx + dy * b.vy > 0) {
+          enteringPocket = p;
+        }
+        break;
+      }
     }
 
     let hit = false;
     let impactSpeed = 0;
 
-    if (b.x < minX) {
-      b.x = minX;
-      impactSpeed = Math.abs(b.vx);
-      b.vx = Math.abs(b.vx) * RESTITUTION_RAIL;
-      b.vy += b.spinX * 0.35;
-      hit = true;
-    } else if (b.x > maxX) {
-      b.x = maxX;
-      impactSpeed = Math.abs(b.vx);
-      b.vx = -Math.abs(b.vx) * RESTITUTION_RAIL;
-      b.vy -= b.spinX * 0.35;
-      hit = true;
-    }
+    if (enteringPocket) {
+      const outBounds = (b.x < PAD || b.x > PAD + TABLE_W || b.y < PAD || b.y > PAD + TABLE_H);
+      if (!outBounds) return;
+      if (Math.hypot(b.x - enteringPocket.x, b.y - enteringPocket.y) < enteringPocket.r + BALL_R * 0.4) {
+        this._pocketBall(b, enteringPocket);
+        return;
+      }
+      if (b.x < PAD) {
+        b.x = PAD;
+        impactSpeed = Math.abs(b.vx);
+        b.vx = Math.abs(b.vx) * RESTITUTION_RAIL;
+        hit = true;
+      } else if (b.x > PAD + TABLE_W) {
+        b.x = PAD + TABLE_W;
+        impactSpeed = Math.abs(b.vx);
+        b.vx = -Math.abs(b.vx) * RESTITUTION_RAIL;
+        hit = true;
+      }
+      if (b.y < PAD) {
+        b.y = PAD;
+        impactSpeed = Math.max(impactSpeed, Math.abs(b.vy));
+        b.vy = Math.abs(b.vy) * RESTITUTION_RAIL;
+        hit = true;
+      } else if (b.y > PAD + TABLE_H) {
+        b.y = PAD + TABLE_H;
+        impactSpeed = Math.max(impactSpeed, Math.abs(b.vy));
+        b.vy = -Math.abs(b.vy) * RESTITUTION_RAIL;
+        hit = true;
+      }
+    } else {
+      if (b.x < minX) {
+        b.x = minX;
+        impactSpeed = Math.abs(b.vx);
+        b.vx = Math.abs(b.vx) * RESTITUTION_RAIL;
+        b.vy += b.spinX * 0.35;
+        hit = true;
+      } else if (b.x > maxX) {
+        b.x = maxX;
+        impactSpeed = Math.abs(b.vx);
+        b.vx = -Math.abs(b.vx) * RESTITUTION_RAIL;
+        b.vy -= b.spinX * 0.35;
+        hit = true;
+      }
 
-    if (b.y < minY) {
-      b.y = minY;
-      impactSpeed = Math.max(impactSpeed, Math.abs(b.vy));
-      b.vy = Math.abs(b.vy) * RESTITUTION_RAIL;
-      b.vx -= b.spinX * 0.35;
-      hit = true;
-    } else if (b.y > maxY) {
-      b.y = maxY;
-      impactSpeed = Math.max(impactSpeed, Math.abs(b.vy));
-      b.vy = -Math.abs(b.vy) * RESTITUTION_RAIL;
-      b.vx += b.spinX * 0.35;
-      hit = true;
+      if (b.y < minY) {
+        b.y = minY;
+        impactSpeed = Math.max(impactSpeed, Math.abs(b.vy));
+        b.vy = Math.abs(b.vy) * RESTITUTION_RAIL;
+        b.vx -= b.spinX * 0.35;
+        hit = true;
+      } else if (b.y > maxY) {
+        b.y = maxY;
+        impactSpeed = Math.max(impactSpeed, Math.abs(b.vy));
+        b.vy = -Math.abs(b.vy) * RESTITUTION_RAIL;
+        b.vx += b.spinX * 0.35;
+        hit = true;
+      }
     }
 
     if (hit) {
       this.railHitCount++;
+      if (this.firstHitBall !== null) {
+        this.railAfterContactCount++;
+      }
+      if (this.isBreakShot && b.num > 0) {
+        this.breakRailBalls.add(b.num);
+      }
       this._emit('railHit', { x: b.x, y: b.y, intensity: Math.min(1, impactSpeed / 18) });
     }
   }
@@ -359,30 +477,74 @@ class PoolEngine {
     });
   }
 
+  _isValidBallPos(x, y, excludeNum) {
+    const { PAD, TABLE_W, TABLE_H, BALL_R } = POOL_CONFIG;
+    if (x < PAD + BALL_R + 2 || x > PAD + TABLE_W - BALL_R - 2) return false;
+    if (y < PAD + BALL_R + 2 || y > PAD + TABLE_H - BALL_R - 2) return false;
+    for (const b of this.balls) {
+      if (b.num === excludeNum || b.potted) continue;
+      if (Math.hypot(b.x - x, b.y - y) < BALL_R * 2 + 2) return false;
+    }
+    return true;
+  }
+
+  respotBall(ball) {
+    if (!ball) return { ok: false };
+    const { PAD, TABLE_W, TABLE_H, BALL_R } = POOL_CONFIG;
+    const footX = PAD + 730;
+    const footY = PAD + TABLE_H / 2;
+
+    // 1. Mouche puis axe longitudinal vers la bande de pied
+    for (let x = footX; x <= PAD + TABLE_W - BALL_R - 2; x += BALL_R * 0.5) {
+      if (this._isValidBallPos(x, footY, ball.num)) {
+        ball.x = x;
+        ball.y = footY;
+        ball.vx = 0;
+        ball.vy = 0;
+        ball.spinX = 0;
+        ball.spinY = 0;
+        ball.potted = false;
+        return { ok: true, x, y: footY };
+      }
+    }
+
+    // 2. Recherche sur grille systématique si l'axe est occupé
+    const step = BALL_R;
+    for (let x = PAD + BALL_R + 4; x <= PAD + TABLE_W - BALL_R - 4; x += step) {
+      for (let y = PAD + BALL_R + 4; y <= PAD + TABLE_H - BALL_R - 4; y += step) {
+        if (this._isValidBallPos(x, y, ball.num)) {
+          ball.x = x;
+          ball.y = y;
+          ball.vx = 0;
+          ball.vy = 0;
+          ball.spinX = 0;
+          ball.spinY = 0;
+          ball.potted = false;
+          return { ok: true, x, y };
+        }
+      }
+    }
+    return { ok: false };
+  }
+
+  _enterErrorState(code, reason) {
+    this.clearAITimer();
+    this.pendingAITurn = false;
+    this.state = 'ERROR';
+    this.errorReason = reason;
+    this._emit('engineError', { code, reason, gameId: this.gameId });
+    this._emit('stateChange');
+  }
+
   _evaluateTurn() {
     const p = this.currentPlayer;
     const opp = p === 1 ? 2 : 1;
     const cuePotted = this.turnPotted.includes(0);
     const eightPotted = this.turnPotted.includes(8);
     const myGroup = this.groups[p];
+    const wasBreak = this.isBreakShot;
 
-    if (eightPotted) {
-      const canShootEight = myGroup !== null && this.getRemainingCount(myGroup) === 0;
-      if (this.isBreakShot || cuePotted || !canShootEight) {
-        this.winner = opp;
-        this.winReason = cuePotted
-          ? 'Faute : la blanche et la 8 sont empochées.'
-          : 'La bille 8 a été empochée trop tôt.';
-      } else {
-        this.winner = p;
-        this.winReason = 'Bille 8 empochée proprement !';
-      }
-      this.state = 'GAME_OVER';
-      this._emit('gameOver', { winner: this.winner, reason: this.winReason });
-      this._emit('stateChange');
-      return;
-    }
-
+    // Détection des fautes (règlement WPA_8BALL centralisé dans POOL_RULES)
     let foul = false;
     let foulReason = '';
 
@@ -398,9 +560,80 @@ class PoolEngine {
         foul = true;
         foulReason = 'Faute : mauvaise bille touchée !';
       }
-    } else if (!this.isBreakShot && this.firstHitBall === 8) {
+    } else if (!wasBreak && this.firstHitBall === 8) {
       foul = true;
       foulReason = 'Faute : bille 8 touchée sur table ouverte !';
+    }
+
+    // B3 : Règle de la bande après premier contact (casse vs jeu normal)
+    const objectPottedCount = this.turnPotted.filter(n => n > 0).length;
+    if (!foul && objectPottedCount === 0) {
+      if (wasBreak) {
+        if (this.breakRailBalls.size < POOL_RULES.breakMinObjectBallsRail) {
+          foul = true;
+          foulReason = 'Faute : casse invalide (bandes insuffisantes) !';
+        }
+      } else if (POOL_RULES.requireRailAfterContact && this.railAfterContactCount === 0) {
+        foul = true;
+        foulReason = 'Faute : aucune bande touchée après impact !';
+      }
+    }
+
+    // B4 : Traitement des 4 scénarios de la bille 8 (WPA_8BALL)
+    if (eightPotted) {
+      if (wasBreak) {
+        const eightBall = this.balls.find(b => b.num === 8);
+        const respotRes = this.respotBall(eightBall);
+        this.isBreakShot = false;
+
+        if (!respotRes.ok) {
+          this._enterErrorState('RESPOT_EIGHT_FAILED', 'Impossible de replacer la bille 8 : aucune position libre.');
+          return;
+        }
+
+        if (!cuePotted && POOL_RULES.eightOnBreakClean === 'respot_keep_turn') {
+          // Scénario 1 : 8 à la casse sans faute de blanche -> replacée sur mouche, le joueur garde son tour
+          this.state = 'AIMING';
+          this._emit('stateChange');
+          if (this.vsAI && this.currentPlayer === 2) this.scheduleAITurn(600);
+          return;
+        }
+        // Scénario 2 : 8 à la casse avec faute de blanche -> replacée + faute + bille en main adverse
+        this.comboCount = 0;
+        this.currentPlayer = opp;
+        this.cueBall.vx = 0;
+        this.cueBall.vy = 0;
+        const cuePlaced = this.placeCueBallAuto();
+        if (!cuePlaced.ok) {
+          this.cueBall.potted = true;
+          this._enterErrorState('PLACE_CUE_FAILED', 'Impossible de replacer la bille blanche : aucune position libre.');
+          return;
+        }
+        this.cueBall.potted = false;
+        this.state = (this.vsAI && this.currentPlayer === 2) ? 'AIMING' : 'BALL_IN_HAND';
+        this._emit('foul', { reason: 'Faute : blanche et 8 empochées à la casse (8 replacée).' });
+        this._emit('stateChange');
+        if (this.vsAI && this.currentPlayer === 2 && this.state === 'AIMING') {
+          this.scheduleAITurn(600);
+        }
+        return;
+      }
+
+      // Scénarios 3 & 4 : bille 8 en jeu normal
+      const canShootEight = myGroup !== null && this.getRemainingCount(myGroup) === 0;
+      if (foul || cuePotted || !canShootEight) {
+        this.winner = opp;
+        this.winReason = cuePotted
+          ? 'Faute : la blanche et la 8 sont empochées.'
+          : (!canShootEight ? 'La bille 8 a été empochée trop tôt.' : 'Faute sur la bille 8.');
+      } else {
+        this.winner = p;
+        this.winReason = 'Bille 8 empochée proprement !';
+      }
+      this.state = 'GAME_OVER';
+      this._emit('gameOver', { winner: this.winner, reason: this.winReason, gameId: this.gameId });
+      this._emit('stateChange');
+      return;
     }
 
     const pottedSolids = this.turnPotted.filter(n => n >= 1 && n <= 7);
@@ -409,7 +642,7 @@ class PoolEngine {
     let validPots = 0;
 
     if (!foul) {
-      if (this.groups[1] === null && !this.isBreakShot) {
+      if (this.groups[1] === null && !wasBreak) {
         if (pottedSolids.length > 0 && pottedStripes.length === 0) {
           this.groups[p] = 'solids';
           this.groups[opp] = 'stripes';
@@ -424,7 +657,7 @@ class PoolEngine {
           keepTurn = true;
           validPots = pottedSolids.length + pottedStripes.length;
         }
-      } else if (this.isBreakShot) {
+      } else if (wasBreak) {
         validPots = pottedSolids.length + pottedStripes.length;
         keepTurn = validPots > 0;
       } else {
@@ -439,16 +672,29 @@ class PoolEngine {
     if (foul) {
       this.comboCount = 0;
       this.currentPlayer = opp;
-      this.cueBall.potted = false;
       this.cueBall.vx = 0;
       this.cueBall.vy = 0;
-      this.placeCueBallAuto();
+      const cuePlaced = this.placeCueBallAuto();
+      if (!cuePlaced.ok) {
+        this.cueBall.potted = true;
+        this._enterErrorState('PLACE_CUE_FAILED', 'Impossible de replacer la bille blanche : aucune position libre.');
+        return;
+      }
+      this.cueBall.potted = false;
       this.state = (this.vsAI && this.currentPlayer === 2) ? 'AIMING' : 'BALL_IN_HAND';
       this._emit('foul', { reason: foulReason });
     } else {
       if (keepTurn) {
         this.comboCount += validPots;
-        this._emit('goodTurn', { player: p, pots: validPots, combo: this.comboCount });
+        this._emit('goodTurn', {
+          player: p,
+          pots: validPots,
+          combo: this.comboCount,
+          gameId: this.gameId,
+          turnId: this.turnId,
+          x: this.lastPottedPos ? this.lastPottedPos.x : POOL_CONFIG.CANVAS_W / 2,
+          y: this.lastPottedPos ? this.lastPottedPos.y : POOL_CONFIG.CANVAS_H / 2
+        });
       } else {
         this.comboCount = 0;
         this.currentPlayer = opp;
@@ -459,23 +705,16 @@ class PoolEngine {
     this._emit('stateChange');
 
     if (this.vsAI && this.currentPlayer === 2 && this.state === 'AIMING') {
-      setTimeout(() => this.playAITurn(), 600);
+      this.scheduleAITurn(600);
     }
   }
 
   isValidCuePos(x, y) {
-    const { PAD, TABLE_W, TABLE_H, BALL_R } = POOL_CONFIG;
-    if (x < PAD + BALL_R + 2 || x > PAD + TABLE_W - BALL_R - 2) return false;
-    if (y < PAD + BALL_R + 2 || y > PAD + TABLE_H - BALL_R - 2) return false;
-    for (const b of this.balls) {
-      if (b.num === 0 || b.potted) continue;
-      if (Math.hypot(b.x - x, b.y - y) < BALL_R * 2 + 2) return false;
-    }
-    return true;
+    return this._isValidBallPos(x, y, 0);
   }
 
   placeCueBallAuto() {
-    const { PAD, TABLE_H } = POOL_CONFIG;
+    const { PAD, TABLE_W, TABLE_H, BALL_R } = POOL_CONFIG;
     const candidates = [
       { x: PAD + 250, y: PAD + TABLE_H / 2 },
       { x: PAD + 250, y: PAD + TABLE_H / 2 - 55 },
@@ -486,11 +725,23 @@ class PoolEngine {
       if (this.isValidCuePos(c.x, c.y)) {
         this.cueBall.x = c.x;
         this.cueBall.y = c.y;
-        return;
+        return { ok: true, x: c.x, y: c.y };
       }
     }
-    this.cueBall.x = PAD + 200;
-    this.cueBall.y = PAD + 150;
+
+    // B10 : grille systématique sans aucun fallback arbitraire
+    const step = BALL_R;
+    for (let x = PAD + BALL_R + 4; x <= PAD + TABLE_W - BALL_R - 4; x += step) {
+      for (let y = PAD + BALL_R + 4; y <= PAD + TABLE_H - BALL_R - 4; y += step) {
+        if (this.isValidCuePos(x, y)) {
+          this.cueBall.x = x;
+          this.cueBall.y = y;
+          return { ok: true, x, y };
+        }
+      }
+    }
+
+    return { ok: false };
   }
 
   computeAimRay(angle) {
@@ -545,8 +796,8 @@ class PoolEngine {
     return { endX, endY, hitBall, targetDir, cueDeflect };
   }
 
-  playAITurn() {
-    if (this.state !== 'AIMING' || this.currentPlayer !== 2) return;
+  playAITurn(expectedGameId = this.gameId) {
+    if (expectedGameId !== this.gameId || this.paused || this.state !== 'AIMING' || this.currentPlayer !== 2) return;
 
     const noiseMap = { easy: 0.055, pro: 0.018, master: 0.004 };
     const aimNoise = noiseMap[this.aiDifficulty] ?? 0.018;
@@ -603,8 +854,8 @@ class PoolEngine {
       };
     }
 
-    if (bestShot) {
-      this._emit('aiShotReady', bestShot);
+    if (bestShot && expectedGameId === this.gameId && !this.paused) {
+      this._emit('aiShotReady', { ...bestShot, gameId: this.gameId });
     }
   }
 

@@ -14,12 +14,34 @@ const CUE_SKINS = [
 
 class PlayerProfile {
   constructor() {
-    const saved = JSON.parse(localStorage.getItem('pool_hd_profile_v2') || 'null');
-    this.data = saved || { level: 1, xp: 0, coins: 100, wins: 0 };
+    const defaults = { level: 1, xp: 0, coins: 100, wins: 0 };
+    let parsed = null;
+    try {
+      const raw = localStorage.getItem('pool_hd_profile_v2');
+      if (raw) {
+        const obj = JSON.parse(raw);
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) parsed = obj;
+      }
+    } catch (_) {
+      parsed = null;
+    }
+    const validInt = (val, min, fallback) =>
+      (typeof val === 'number' && Number.isFinite(val) && val >= min) ? Math.floor(val) : fallback;
+
+    this.data = {
+      level: validInt(parsed?.level, 1, defaults.level),
+      xp:    validInt(parsed?.xp,    0, defaults.xp),
+      coins: validInt(parsed?.coins, 0, defaults.coins),
+      wins:  validInt(parsed?.wins,  0, defaults.wins)
+    };
   }
 
   save() {
-    localStorage.setItem('pool_hd_profile_v2', JSON.stringify(this.data));
+    try {
+      localStorage.setItem('pool_hd_profile_v2', JSON.stringify(this.data));
+    } catch (_) {
+      // Mode navigation privée strict ou quota dépassé : conservation en mémoire
+    }
   }
 
   xpForNextLevel() {
@@ -46,6 +68,50 @@ class PlayerProfile {
       if (this.data.level >= s.minLevel) cue = s;
     }
     return cue;
+  }
+}
+
+class RewardManager {
+  constructor(profile, rules = POOL_RULES) {
+    this.profile = profile;
+    this.rules = rules;
+    this.rewardedTurns = new Set();
+    this.rewardedGames = new Set();
+  }
+
+  handleGoodTurn({ player, pots, combo, gameId, turnId, x, y }) {
+    if (player !== 1 || !pots || pots <= 0) {
+      return { awarded: false, xpGain: 0, coinGain: 0, leveledUp: false, combo: 0 };
+    }
+    const turnKey = `${gameId}:${turnId}`;
+    if (this.rewardedTurns.has(turnKey)) {
+      return { awarded: false, xpGain: 0, coinGain: 0, leveledUp: false, combo };
+    }
+    this.rewardedTurns.add(turnKey);
+    const xpGain = pots * this.rules.xpPerValidPot;
+    const coinGain = pots * this.rules.coinsPerValidPot;
+    const leveledUp = this.profile.addRewards(xpGain, coinGain);
+    return { awarded: true, xpGain, coinGain, leveledUp, combo, x, y };
+  }
+
+  handleGameOver({ winner, gameId, vsAI, aiDifficulty }) {
+    const gameKey = String(gameId);
+    if (this.rewardedGames.has(gameKey)) {
+      return { awarded: false, xpGain: 0, coinGain: 0, leveledUp: false, rewardText: '' };
+    }
+    this.rewardedGames.add(gameKey);
+
+    if (winner === 1) {
+      const bonusMap = { easy: [80, 30], pro: [140, 60], master: [220, 120] };
+      const [xpGain, coinGain] = vsAI ? (bonusMap[aiDifficulty] || [140, 60]) : [80, 25];
+      this.profile.data.wins++;
+      const leveledUp = this.profile.addRewards(xpGain, coinGain);
+      const rewardText = `+${xpGain} XP • +${coinGain} 🪙` + (leveledUp ? ` • NIVEAU ${this.profile.data.level} !` : '');
+      return { awarded: true, xpGain, coinGain, leveledUp, rewardText };
+    }
+
+    this.profile.addRewards(20, 0);
+    return { awarded: true, xpGain: 20, coinGain: 0, leveledUp: false, rewardText: '+20 XP (Participation)' };
   }
 }
 
@@ -290,6 +356,7 @@ const fx = {
 };
 
 // --- 4. INITIALISATION & CACHE TABLE OFFSCREEN ---
+if (typeof document !== 'undefined' && document.getElementById('pool-canvas')) {
 const canvas = document.getElementById('pool-canvas');
 const ctx = canvas.getContext('2d');
 const audio = new PoolAudio();
@@ -309,6 +376,8 @@ const tableCache = document.createElement('canvas');
 tableCache.width = POOL_CONFIG.CANVAS_W;
 tableCache.height = POOL_CONFIG.CANVAS_H;
 const tableCtx = tableCache.getContext('2d');
+
+const rewardManager = new RewardManager(profile, POOL_RULES);
 
 let engine = null;
 engine = new PoolEngine({
@@ -331,24 +400,24 @@ engine = new PoolEngine({
   railHit: ({ intensity }) => {
     audio.playRailHit(intensity);
   },
-  pocketed: ({ x, y, ballNum, player }) => {
+  pocketed: ({ x, y, ballNum }) => {
     audio.playPocket();
     fx.spawnShockwave(x, y, '#34d399', 42);
     fx.spawnSparks(x, y, ballNum === 0 ? '#ef4444' : '#fbbf24', 12, 3.5);
-    if (ballNum > 0 && player === 1) {
-      const leveledUp = profile.addRewards(25, 10);
-      fx.spawnText(x, y - 10, '+25 XP', '#34d399');
-      if (leveledUp) {
+  },
+  goodTurn: (payload) => {
+    const res = rewardManager.handleGoodTurn(payload);
+    if (res.awarded) {
+      fx.spawnText(res.x ?? POOL_CONFIG.CANVAS_W / 2, (res.y ?? POOL_CONFIG.CANVAS_H / 2) - 10, `+${res.xpGain} XP`, '#34d399');
+      if (res.leveledUp) {
         audio.playChime([523, 659, 784, 1046]);
         showToast(`🎉 Niveau ${profile.data.level} atteint ! Queue ${profile.getActiveCue().name}`);
       }
       updateHUD();
     }
-  },
-  goodTurn: ({ player, combo }) => {
-    if (player === 1 && combo >= 2) {
+    if (payload.player === 1 && payload.combo >= 2) {
       audio.playChime([587, 784]);
-      fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 110, `COMBO x${combo} !`, '#fbbf24');
+      fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 110, `COMBO x${payload.combo} !`, '#fbbf24');
     }
   },
   foul: ({ reason }) => {
@@ -356,28 +425,48 @@ engine = new PoolEngine({
     fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 120, 'FAUTE !', '#f87171');
     showToast(reason + ' Bille en main.');
   },
-  aiShotReady: ({ angle, power }) => {
-    aiPlan = { targetAngle: angle, power, timer: 0.75 };
+  engineError: ({ reason }) => {
+    audio.playFoul();
+    showToast(reason + ' Cliquez sur 🔄 pour recommencer.');
+    updateHUD();
   },
-  gameOver: ({ winner }) => {
-    let rewardText = '';
+  aiShotReady: ({ angle, power, gameId }) => {
+    if (gameId !== engine.gameId) return;
+    aiPlan = { targetAngle: angle, power, timer: 0.75, gameId };
+  },
+  gameOver: ({ winner, gameId }) => {
+    const res = rewardManager.handleGameOver({
+      winner,
+      gameId: gameId ?? engine.gameId,
+      vsAI: engine.vsAI,
+      aiDifficulty: engine.aiDifficulty
+    });
+    if (!res.awarded) return;
     if (winner === 1) {
-      const bonusMap = { easy: [80, 30], pro: [140, 60], master: [220, 120] };
-      const [xpGain, coinGain] = engine.vsAI ? bonusMap[engine.aiDifficulty] : [80, 25];
-      profile.data.wins++;
-      const leveledUp = profile.addRewards(xpGain, coinGain);
       audio.playChime([523.25, 659.25, 783.99, 1046.5]);
       fx.spawnSparks(POOL_CONFIG.CANVAS_W / 2, POOL_CONFIG.CANVAS_H / 2, '#fbbf24', 35, 6);
-      rewardText = `+${xpGain} XP • +${coinGain} 🪙` + (leveledUp ? ` • NIVEAU ${profile.data.level} !` : '');
     } else {
-      profile.addRewards(20, 0);
       audio.playFoul();
-      rewardText = '+20 XP (Participation)';
     }
-    document.getElementById('winner-rewards').textContent = rewardText;
+    document.getElementById('winner-rewards').textContent = res.rewardText;
+    updateHUD();
   },
   stateChange: () => { if (engine) updateHUD(); }
 });
+
+function drawRoundedRect(c, x, y, w, h, r) {
+  c.beginPath();
+  if (typeof c.roundRect === 'function') {
+    c.roundRect(x, y, w, h, r);
+  } else {
+    c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r);
+    c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r);
+    c.arcTo(x, y, x + w, y, r);
+    c.closePath();
+  }
+}
 
 function buildTableCache() {
   const { CANVAS_W, CANVAS_H, PAD, TABLE_W, TABLE_H } = POOL_CONFIG;
@@ -389,8 +478,7 @@ function buildTableCache() {
   woodGrad.addColorStop(0.5, '#6b3416');
   woodGrad.addColorStop(1, '#3b1c0b');
   c.fillStyle = woodGrad;
-  c.beginPath();
-  c.roundRect(0, 0, CANVAS_W, CANVAS_H, 28);
+  drawRoundedRect(c, 0, 0, CANVAS_W, CANVAS_H, 28);
   c.fill();
 
   c.strokeStyle = 'rgba(255, 215, 130, 0.25)';
@@ -466,10 +554,12 @@ buildTableCache();
 
 function resizeCanvas() {
   const container = document.getElementById('table-container');
+  if (!container) return;
   const cw = container.clientWidth;
   const ch = container.clientHeight;
-  const ratio = POOL_CONFIG.CANVAS_W / POOL_CONFIG.CANVAS_H;
+  if (cw <= 0 || ch <= 0) return;
 
+  const ratio = POOL_CONFIG.CANVAS_W / POOL_CONFIG.CANVAS_H;
   let drawW = cw;
   let drawH = cw / ratio;
   if (drawH > ch) {
@@ -483,9 +573,23 @@ function resizeCanvas() {
   canvas.width = Math.floor(POOL_CONFIG.CANVAS_W * dpr);
   canvas.height = Math.floor(POOL_CONFIG.CANVAS_H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  if (typeof updatePowerUI === 'function' && typeof powerTrack !== 'undefined') {
+    updatePowerUI(shotPower);
+  }
 }
 
 window.addEventListener('resize', resizeCanvas);
+window.addEventListener('orientationchange', () => setTimeout(resizeCanvas, 120));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', resizeCanvas);
+}
+if (typeof ResizeObserver === 'function') {
+  const tableContainerEl = document.getElementById('table-container');
+  if (tableContainerEl) {
+    new ResizeObserver(() => resizeCanvas()).observe(tableContainerEl);
+  }
+}
 resizeCanvas();
 
 function getCanvasCoords(clientX, clientY) {
@@ -496,19 +600,21 @@ function getCanvasCoords(clientX, clientY) {
   };
 }
 
-function triggerSmoothStrike(angle, power, sx, sy) {
+function triggerSmoothStrike(angle, power, sx, sy, gameId = engine.gameId) {
+  if (gameId !== engine.gameId) return;
   strikeAnim = {
     angle,
     power,
     spinX: sx,
     spinY: sy,
+    gameId,
     startPullback: 20 + power * 95,
     progress: 0
   };
 }
 
 canvas.addEventListener('pointerdown', (e) => {
-  if (strikeAnim || (engine.vsAI && engine.currentPlayer === 2)) return;
+  if (isUserPaused || isBackgroundPaused || strikeAnim || (engine.vsAI && engine.currentPlayer === 2)) return;
   const pos = getCanvasCoords(e.clientX, e.clientY);
 
   if (engine.state === 'BALL_IN_HAND') {
@@ -528,6 +634,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 window.addEventListener('pointermove', (e) => {
+  if (isUserPaused || isBackgroundPaused) return;
   if (engine.state === 'BALL_IN_HAND' && !(engine.vsAI && engine.currentPlayer === 2)) {
     const pos = getCanvasCoords(e.clientX, e.clientY);
     if (engine.isValidCuePos(pos.x, pos.y)) {
@@ -544,31 +651,63 @@ window.addEventListener('pointermove', (e) => {
 });
 
 window.addEventListener('pointerup', () => { isAimingCanvas = false; });
+window.addEventListener('pointercancel', () => {
+  isAimingCanvas = false;
+  isDraggingPower = false;
+  draggingSpin = false;
+  updatePowerUI(0);
+});
 
 const powerTrack = document.getElementById('power-track');
 const powerFill = document.getElementById('power-fill');
 const powerCue = document.getElementById('power-cue');
 const powerPct = document.getElementById('power-pct');
 
+function isPowerHorizontal() {
+  const rect = powerTrack.getBoundingClientRect();
+  return rect.width > rect.height;
+}
+
+function getPowerRatioFromEvent(e) {
+  const rect = powerTrack.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return 0;
+  if (rect.width > rect.height) {
+    return (e.clientX - rect.left) / rect.width;
+  }
+  return (e.clientY - rect.top) / rect.height;
+}
+
 function updatePowerUI(p) {
   shotPower = Math.max(0, Math.min(1, p));
-  powerFill.style.height = `${shotPower * 100}%`;
-  powerCue.style.top = `${8 + shotPower * 90}px`;
+  const horizontal = isPowerHorizontal();
+  if (horizontal) {
+    powerFill.style.width = `${shotPower * 100}%`;
+    powerFill.style.height = '100%';
+    const maxTravel = Math.max(0, powerTrack.clientWidth - powerCue.offsetWidth - 16);
+    powerCue.style.left = `${8 + shotPower * maxTravel}px`;
+    powerCue.style.top = '50%';
+  } else {
+    powerFill.style.width = '100%';
+    powerFill.style.height = `${shotPower * 100}%`;
+    const maxTravel = Math.max(0, powerTrack.clientHeight - powerCue.offsetHeight - 16);
+    powerCue.style.left = '50%';
+    powerCue.style.top = `${8 + shotPower * maxTravel}px`;
+  }
   powerPct.textContent = `${Math.round(shotPower * 100)}%`;
 }
 
 powerTrack.addEventListener('pointerdown', (e) => {
-  if (strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
+  if (isUserPaused || isBackgroundPaused || strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
   isDraggingPower = true;
-  powerTrack.setPointerCapture(e.pointerId);
-  const rect = powerTrack.getBoundingClientRect();
-  updatePowerUI((e.clientY - rect.top) / rect.height);
+  if (powerTrack.setPointerCapture) {
+    try { powerTrack.setPointerCapture(e.pointerId); } catch (_) {}
+  }
+  updatePowerUI(getPowerRatioFromEvent(e));
 });
 
 powerTrack.addEventListener('pointermove', (e) => {
   if (!isDraggingPower) return;
-  const rect = powerTrack.getBoundingClientRect();
-  updatePowerUI((e.clientY - rect.top) / rect.height);
+  updatePowerUI(getPowerRatioFromEvent(e));
 });
 
 powerTrack.addEventListener('pointerup', () => {
@@ -578,6 +717,11 @@ powerTrack.addEventListener('pointerup', () => {
     triggerSmoothStrike(aimAngle, shotPower, spin.x, spin.y);
     resetSpin();
   }
+  updatePowerUI(0);
+});
+
+powerTrack.addEventListener('pointercancel', () => {
+  isDraggingPower = false;
   updatePowerUI(0);
 });
 
@@ -605,13 +749,29 @@ function resetSpin() {
   spinDot.style.top = '50%';
 }
 
-spinPad.addEventListener('pointerdown', (e) => { draggingSpin = true; setSpinFromEvent(e); });
-window.addEventListener('pointermove', (e) => { if (draggingSpin) setSpinFromEvent(e); });
+spinPad.addEventListener('pointerdown', (e) => {
+  if (isUserPaused || isBackgroundPaused || strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
+  draggingSpin = true;
+  setSpinFromEvent(e);
+});
+window.addEventListener('pointermove', (e) => {
+  if (isUserPaused || isBackgroundPaused) return;
+  if (draggingSpin) setSpinFromEvent(e);
+});
 window.addEventListener('pointerup', () => { draggingSpin = false; });
-document.getElementById('btn-reset-spin').addEventListener('click', resetSpin);
+document.getElementById('btn-reset-spin').addEventListener('click', () => {
+  if (isUserPaused || isBackgroundPaused || strikeAnim || (engine.vsAI && engine.currentPlayer === 2)) return;
+  resetSpin();
+});
 
-document.getElementById('btn-aim-left').addEventListener('click', () => { aimAngle -= 0.01; });
-document.getElementById('btn-aim-right').addEventListener('click', () => { aimAngle += 0.01; });
+document.getElementById('btn-aim-left').addEventListener('click', () => {
+  if (isUserPaused || isBackgroundPaused || strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
+  aimAngle -= 0.01;
+});
+document.getElementById('btn-aim-right').addEventListener('click', () => {
+  if (isUserPaused || isBackgroundPaused || strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
+  aimAngle += 0.01;
+});
 
 document.getElementById('btn-style').addEventListener('click', (e) => {
   gameStyle = gameStyle === 'uk' ? 'us' : 'uk';
@@ -632,6 +792,37 @@ document.getElementById('btn-diff').addEventListener('click', (e) => {
   showToast(`Difficulté IA : ${DIFF_LABELS[next]}`);
 });
 
+function setUserPaused(paused) {
+  isUserPaused = Boolean(paused);
+  const btn = document.getElementById('btn-pause');
+  if (btn) {
+    btn.textContent = isUserPaused ? '▶️' : '⏸️';
+    btn.title = isUserPaused ? 'Reprendre' : 'Pause';
+  }
+  if (isUserPaused) {
+    stopLoop();
+    engine.setPaused(true);
+    isAimingCanvas = false;
+    isDraggingPower = false;
+    draggingSpin = false;
+    updatePowerUI(0);
+    if (audio.ctx && audio.ctx.state === 'running') {
+      audio.ctx.suspend().catch(() => {});
+    }
+    showToast('Jeu en pause');
+  } else if (!isBackgroundPaused) {
+    engine.setPaused(false);
+    if (audio.enabled && audio.ctx && audio.ctx.state === 'suspended') {
+      audio.ctx.resume().catch(() => {});
+    }
+    startLoop();
+  }
+}
+
+document.getElementById('btn-pause').addEventListener('click', () => {
+  setUserPaused(!isUserPaused);
+});
+
 document.getElementById('btn-sound').addEventListener('click', (e) => {
   audio.enabled = !audio.enabled;
   e.target.textContent = audio.enabled ? '🔊' : '🔇';
@@ -643,12 +834,14 @@ document.getElementById('btn-mode').addEventListener('click', (e) => {
   document.getElementById('p2-name').textContent = engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2';
   aiPlan = null;
   strikeAnim = null;
+  if (isUserPaused) setUserPaused(false);
   engine.resetGame();
 });
 
 document.getElementById('btn-restart').addEventListener('click', () => {
   aiPlan = null;
   strikeAnim = null;
+  if (isUserPaused) setUserPaused(false);
   engine.resetGame();
 });
 
@@ -657,6 +850,7 @@ document.getElementById('btn-play-again').addEventListener('click', () => {
   document.getElementById('gameover-modal').classList.remove('flex');
   aiPlan = null;
   strikeAnim = null;
+  if (isUserPaused) setUserPaused(false);
   engine.resetGame();
 });
 
@@ -687,7 +881,8 @@ function updateHUD() {
 
   const status = document.getElementById('status-banner');
   const pName = engine.currentPlayer === 1 ? 'Joueur 1' : (engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2');
-  if (engine.state === 'BALL_IN_HAND') status.textContent = `Bille en main — ${pName}`;
+  if (engine.state === 'ERROR') status.textContent = `Erreur : ${engine.errorReason || 'État bloqué'}`;
+  else if (engine.state === 'BALL_IN_HAND') status.textContent = `Bille en main — ${pName}`;
   else if (engine.isBreakShot) status.textContent = `Casse — À ${pName}`;
   else status.textContent = `Tour de ${pName}`;
 
@@ -897,30 +1092,83 @@ function drawAimAndCue() {
 }
 
 let lastTime = performance.now();
+let rafId = null;
+let isUserPaused = false;
+let isBackgroundPaused = false;
+
+function startLoop() {
+  if (rafId !== null || isBackgroundPaused || isUserPaused) return;
+  lastTime = performance.now();
+  rafId = requestAnimationFrame(loop);
+}
+
+function stopLoop() {
+  if (rafId !== null) {
+    cancelAnimationFrame(rafId);
+    rafId = null;
+  }
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    isBackgroundPaused = true;
+    stopLoop();
+    engine.setPaused(true);
+    isAimingCanvas = false;
+    isDraggingPower = false;
+    draggingSpin = false;
+    updatePowerUI(0);
+    if (audio.ctx && audio.ctx.state === 'running') {
+      audio.ctx.suspend().catch(() => {});
+    }
+  } else {
+    isBackgroundPaused = false;
+    if (!isUserPaused) {
+      engine.setPaused(false);
+      if (audio.enabled && audio.ctx && audio.ctx.state === 'suspended') {
+        audio.ctx.resume().catch(() => {});
+      }
+      startLoop();
+    }
+  }
+});
 
 function loop(now) {
+  rafId = null;
+  if (isBackgroundPaused || isUserPaused) return;
+
   const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
 
-  if (aiPlan && engine.state === 'AIMING' && engine.currentPlayer === 2) {
-    let diff = aiPlan.targetAngle - aimAngle;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    aimAngle += diff * Math.min(1, dt * 8);
-    aiPlan.timer -= dt;
-    if (aiPlan.timer <= 0) {
-      const plan = aiPlan;
+  if (aiPlan) {
+    if (aiPlan.gameId !== engine.gameId || engine.state !== 'AIMING' || engine.currentPlayer !== 2) {
       aiPlan = null;
-      triggerSmoothStrike(plan.targetAngle, plan.power, 0, 0);
+    } else {
+      let diff = aiPlan.targetAngle - aimAngle;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      aimAngle += diff * Math.min(1, dt * 8);
+      aiPlan.timer -= dt;
+      if (aiPlan.timer <= 0) {
+        const plan = aiPlan;
+        aiPlan = null;
+        triggerSmoothStrike(plan.targetAngle, plan.power, 0, 0, plan.gameId);
+      }
     }
   }
 
   if (strikeAnim) {
-    strikeAnim.progress += dt * 11;
-    if (strikeAnim.progress >= 1) {
-      const s = strikeAnim;
+    if (strikeAnim.gameId !== engine.gameId) {
       strikeAnim = null;
-      engine.shoot(s.angle, s.power, s.spinX, s.spinY);
+    } else {
+      strikeAnim.progress += dt * 11;
+      if (strikeAnim.progress >= 1) {
+        const s = strikeAnim;
+        strikeAnim = null;
+        if (s.gameId === engine.gameId) {
+          engine.shoot(s.angle, s.power, s.spinX, s.spinY);
+        }
+      }
     }
   }
 
@@ -960,7 +1208,9 @@ function loop(now) {
   fx.draw(ctx);
   ctx.restore();
 
-  requestAnimationFrame(loop);
+  if (!isBackgroundPaused && !isUserPaused) {
+    rafId = requestAnimationFrame(loop);
+  }
 }
 
 if ('serviceWorker' in navigator) {
@@ -970,4 +1220,5 @@ if ('serviceWorker' in navigator) {
 }
 
 updateHUD();
-requestAnimationFrame(loop);
+startLoop();
+}
