@@ -847,6 +847,31 @@ document.getElementById('btn-sound').addEventListener('click', (e) => {
   e.target.textContent = audio.enabled ? '🔊' : '🔇';
 });
 
+const btnFullscreen = document.getElementById('btn-fullscreen');
+if (btnFullscreen) {
+  btnFullscreen.addEventListener('click', async () => {
+    try {
+      const docEl = document.documentElement;
+      const isFs = document.fullscreenElement || document.webkitFullscreenElement;
+      if (!isFs) {
+        if (docEl.requestFullscreen) await docEl.requestFullscreen();
+        else if (docEl.webkitRequestFullscreen) docEl.webkitRequestFullscreen();
+        if (screen.orientation && screen.orientation.lock) {
+          screen.orientation.lock('landscape').catch(() => {});
+        }
+      } else {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      }
+    } catch (_) {
+      showToast('Installez l’app sur l’écran d’accueil pour le plein écran.');
+    }
+  });
+}
+
+document.addEventListener('fullscreenchange', () => setTimeout(resizeCanvas, 80));
+document.addEventListener('webkitfullscreenchange', () => setTimeout(resizeCanvas, 80));
+
 document.getElementById('btn-mode').addEventListener('click', (e) => {
   engine.vsAI = !engine.vsAI;
   e.target.textContent = engine.vsAI ? 'VS IA' : '2 JOUEURS';

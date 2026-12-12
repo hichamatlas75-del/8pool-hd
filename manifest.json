@@ -3,7 +3,7 @@
   "short_name": "8 Ball Pool",
   "description": "Clone HD du célèbre jeu 8 Ball Pool avec moteur physique avancé, effets, niveaux et IA.",
   "start_url": "./index.html",
-  "display": "standalone",
+  "display": "fullscreen",
   "orientation": "landscape",
   "background_color": "#090f1d",
   "theme_color": "#0b132b",
