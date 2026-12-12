@@ -57,6 +57,7 @@ class PoolEngine {
     this.pockets = this._buildPockets();
     this.vsAI = true;
     this.aiDifficulty = 'pro'; // 'easy' | 'pro' | 'master'
+    this.ruleMode = 'us'; // 'us' (WPA) | 'uk' (Rouge/Jaune : 2 coups sur faute)
     this.accumulator = 0;
     this.gameId = 0;
     this.aiTimer = null;
@@ -128,6 +129,7 @@ class PoolEngine {
     this.winReason = '';
     this.errorReason = '';
     this.comboCount = 0;
+    this.shotsRemaining = 1;
     this.accumulator = 0;
 
     this.turnId = 0;
@@ -638,6 +640,16 @@ class PoolEngine {
 
     const pottedSolids = this.turnPotted.filter(n => n >= 1 && n <= 7);
     const pottedStripes = this.turnPotted.filter(n => n >= 9 && n <= 15);
+
+    // Mode UK (Rouge/Jaune) : empocher une bille adverse est une faute (2 coups pour l'adversaire)
+    if (!foul && this.ruleMode === 'uk' && !wasBreak && myGroup !== null) {
+      const oppPotted = myGroup === 'solids' ? pottedStripes : pottedSolids;
+      if (oppPotted.length > 0) {
+        foul = true;
+        foulReason = 'Faute : bille adverse empochée !';
+      }
+    }
+
     let keepTurn = false;
     let validPots = 0;
 
@@ -674,15 +686,35 @@ class PoolEngine {
       this.currentPlayer = opp;
       this.cueBall.vx = 0;
       this.cueBall.vy = 0;
-      const cuePlaced = this.placeCueBallAuto();
-      if (!cuePlaced.ok) {
-        this.cueBall.potted = true;
-        this._enterErrorState('PLACE_CUE_FAILED', 'Impossible de replacer la bille blanche : aucune position libre.');
-        return;
+
+      if (this.ruleMode === 'uk') {
+        // Règle UK Rouge/Jaune : 2 coups pour l'adversaire depuis la position actuelle (bille en main uniquement si blanche empochée)
+        this.shotsRemaining = 2;
+        if (cuePotted) {
+          const cuePlaced = this.placeCueBallAuto();
+          if (!cuePlaced.ok) {
+            this.cueBall.potted = true;
+            this._enterErrorState('PLACE_CUE_FAILED', 'Impossible de replacer la bille blanche : aucune position libre.');
+            return;
+          }
+          this.cueBall.potted = false;
+          this.state = (this.vsAI && this.currentPlayer === 2) ? 'AIMING' : 'BALL_IN_HAND';
+        } else {
+          this.state = 'AIMING';
+        }
+        this._emit('foul', { reason: foulReason, twoShots: true, cuePotted });
+      } else {
+        this.shotsRemaining = 1;
+        const cuePlaced = this.placeCueBallAuto();
+        if (!cuePlaced.ok) {
+          this.cueBall.potted = true;
+          this._enterErrorState('PLACE_CUE_FAILED', 'Impossible de replacer la bille blanche : aucune position libre.');
+          return;
+        }
+        this.cueBall.potted = false;
+        this.state = (this.vsAI && this.currentPlayer === 2) ? 'AIMING' : 'BALL_IN_HAND';
+        this._emit('foul', { reason: foulReason, twoShots: false, cuePotted });
       }
-      this.cueBall.potted = false;
-      this.state = (this.vsAI && this.currentPlayer === 2) ? 'AIMING' : 'BALL_IN_HAND';
-      this._emit('foul', { reason: foulReason });
     } else {
       if (keepTurn) {
         this.comboCount += validPots;
@@ -697,7 +729,12 @@ class PoolEngine {
         });
       } else {
         this.comboCount = 0;
-        this.currentPlayer = opp;
+        if (this.ruleMode === 'uk' && this.shotsRemaining > 1) {
+          this.shotsRemaining--;
+        } else {
+          this.shotsRemaining = 1;
+          this.currentPlayer = opp;
+        }
       }
       this.state = 'AIMING';
     }

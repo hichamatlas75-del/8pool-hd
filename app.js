@@ -6,10 +6,12 @@
 
 // --- 1. SYSTÈME DE PROGRESSION & QUEUES DÉBLOQUABLES (localStorage) ---
 const CUE_SKINS = [
-  { minLevel: 1, name: 'Érable',    guideLen: 95,  tip: '#38bdf8', shaft: ['#d97706', '#fef3c7'], butt: '#1e1b4b', accent: '#f59e0b' },
-  { minLevel: 2, name: 'Carbone',   guideLen: 130, tip: '#22d3ee', shaft: ['#334155', '#94a3b8'], butt: '#0f172a', accent: '#38bdf8' },
-  { minLevel: 3, name: 'Or Royal',  guideLen: 165, tip: '#fbbf24', shaft: ['#b45309', '#fef08a'], butt: '#450a0a', accent: '#fbbf24' },
-  { minLevel: 5, name: 'Diamant',   guideLen: 210, tip: '#a78bfa', shaft: ['#4c1d95', '#e0e7ff'], butt: '#09090b', accent: '#c084fc' }
+  { id: 'erable',     minScore: 0,    minLevel: 1, name: 'Érable Classique', guideLen: 95,  tip: '#38bdf8', shaft: ['#d97706', '#fef3c7'], butt: '#1e1b4b', accent: '#f59e0b', glow: null,      pattern: 'classic' },
+  { id: 'carbone',    minScore: 50,   minLevel: 2, name: 'Carbone Pro',      guideLen: 125, tip: '#22d3ee', shaft: ['#334155', '#94a3b8'], butt: '#0f172a', accent: '#38bdf8', glow: '#38bdf8', pattern: 'carbon'  },
+  { id: 'dragon',     minScore: 150,  minLevel: 3, name: 'Dragon Feu',       guideLen: 150, tip: '#fb7185', shaft: ['#991b1b', '#fde047'], butt: '#450a0a', accent: '#f97316', glow: '#f97316', pattern: 'flames'  },
+  { id: 'or_royal',   minScore: 300,  minLevel: 4, name: 'Or Royal',         guideLen: 175, tip: '#fbbf24', shaft: ['#b45309', '#fef08a'], butt: '#290f02', accent: '#fde047', glow: '#fbbf24', pattern: 'royal'   },
+  { id: 'cyber_neon', minScore: 600,  minLevel: 5, name: 'Cyber Néon',       guideLen: 195, tip: '#22d3ee', shaft: ['#0284c7', '#e879f9'], butt: '#09090b', accent: '#22d3ee', glow: '#e879f9', pattern: 'neon'    },
+  { id: 'galaxie',    minScore: 1000, minLevel: 7, name: 'Galaxie Diamant',  guideLen: 220, tip: '#c084fc', shaft: ['#4c1d95', '#e0e7ff'], butt: '#020617', accent: '#a78bfa', glow: '#a78bfa', pattern: 'galaxy'  }
 ];
 
 class PlayerProfile {
@@ -62,12 +64,22 @@ class PlayerProfile {
     return leveledUp;
   }
 
+  isCueUnlocked(skin) {
+    const pts = this.data.rankPoints || 0;
+    return pts >= skin.minScore || this.data.level >= skin.minLevel;
+  }
+
+  getUnlockedCues() {
+    return CUE_SKINS.filter((s) => this.isCueUnlocked(s));
+  }
+
   getActiveCue() {
-    let cue = CUE_SKINS[0];
-    for (const s of CUE_SKINS) {
-      if (this.data.level >= s.minLevel) cue = s;
+    const unlocked = this.getUnlockedCues();
+    if (this.data.selectedCue) {
+      const chosen = unlocked.find((s) => s.id === this.data.selectedCue);
+      if (chosen) return chosen;
     }
-    return cue;
+    return unlocked[unlocked.length - 1] || CUE_SKINS[0];
   }
 }
 
@@ -361,6 +373,8 @@ const canvas = document.getElementById('pool-canvas');
 const ctx = canvas.getContext('2d');
 const audio = new PoolAudio();
 const profile = new PlayerProfile();
+const meta = typeof MetaManager === 'function' ? new MetaManager() : null;
+if (meta) meta.ensureProfileFields(profile);
 
 let gameStyle = 'uk';
 let aimAngle = 0;
@@ -422,15 +436,23 @@ engine = new PoolEngine({
       }
       updateHUD();
     }
+    if (payload.player === 1 && payload.combo > (profile.data.bestCombo || 0)) {
+      profile.data.bestCombo = payload.combo;
+      profile.save();
+    }
     if (payload.player === 1 && payload.combo >= 2) {
       audio.playChime([587, 784]);
       fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 110, `COMBO x${payload.combo} !`, '#fbbf24');
     }
   },
-  foul: ({ reason }) => {
+  foul: ({ reason, twoShots, cuePotted }) => {
     audio.playFoul();
-    fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 120, 'FAUTE !', '#f87171');
-    showToast(reason + ' Bille en main.');
+    fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 120, twoShots ? 'FAUTE • 2 COUPS !' : 'FAUTE !', '#f87171');
+    if (twoShots) {
+      showToast(reason + (cuePotted ? ' 2 coups + bille en main.' : ' 2 coups pour l’adversaire.'));
+    } else {
+      showToast(reason + ' Bille en main.');
+    }
   },
   engineError: ({ reason }) => {
     audio.playFoul();
@@ -449,17 +471,66 @@ engine = new PoolEngine({
       aiDifficulty: engine.aiDifficulty
     });
     if (!res.awarded) return;
+    let extraText = '';
+    if (meta && !meta.luckyShot.active) {
+      profile.data.gamesPlayed = (profile.data.gamesPlayed || 0) + 1;
+      if (winner === 1) {
+        const prevUnlocked = new Set(profile.getUnlockedCues().map((c) => c.id));
+        const prize = meta.activeTable ? meta.activeTable.prize : 0;
+        const pts = meta.activeTable ? meta.activeTable.pointsWin : 20;
+        profile.data.coins += prize;
+        profile.data.rankPoints = (profile.data.rankPoints || 0) + pts;
+        profile.data.winStreak = (profile.data.winStreak || 0) + 1;
+        const newlyUnlocked = profile.getUnlockedCues().filter((c) => !prevUnlocked.has(c.id));
+        if (newlyUnlocked.length > 0) {
+          const bestNew = newlyUnlocked[newlyUnlocked.length - 1];
+          profile.data.selectedCue = bestNew.id;
+          showToast(`🎱 Nouvelle canne débloquée : ${bestNew.name} !`);
+          extraText = ` • Pot +${prize} 🪙 • +${pts} pts • 🎱 ${bestNew.name} !`;
+        } else {
+          extraText = ` • Pot +${prize} 🪙 • +${pts} pts`;
+        }
+        profile.save();
+      } else {
+        profile.data.rankPoints = Math.max(0, (profile.data.rankPoints || 0) - 10);
+        profile.data.winStreak = 0;
+        profile.save();
+      }
+    }
     if (winner === 1) {
       audio.playChime([523.25, 659.25, 783.99, 1046.5]);
       fx.spawnSparks(POOL_CONFIG.CANVAS_W / 2, POOL_CONFIG.CANVAS_H / 2, '#fbbf24', 35, 6);
     } else {
       audio.playFoul();
     }
-    document.getElementById('winner-rewards').textContent = res.rewardText;
+    document.getElementById('winner-rewards').textContent = res.rewardText + extraText;
     updateHUD();
   },
-  stateChange: () => { if (engine) updateHUD(); }
+  stateChange: () => {
+    if (!engine) return;
+    if (meta && meta.luckyShot.active && engine.state === 'MOVING') {
+      meta.luckyShot.shotTaken = true;
+    } else if (meta && meta.luckyShot.active && meta.luckyShot.shotTaken && engine.state !== 'MOVING') {
+      const lres = meta.evaluateLuckyShot(engine, profile);
+      if (lres) {
+        if (lres.won) {
+          audio.playChime([523.25, 659.25, 783.99, 1046.5]);
+          fx.spawnSparks(meta.luckyShot.targetX, meta.luckyShot.targetY, '#fbbf24', 30, 5);
+          showToast(`🎯 ${lres.label} +${lres.coins} 🪙 • +${lres.xp} XP`);
+        } else {
+          audio.playFoul();
+          showToast(`🎯 ${lres.label} Revenez demain ou gagnez un tir à la roue.`);
+        }
+        setTimeout(() => {
+          engine.vsAI = true;
+          engine.resetGame();
+        }, 1400);
+      }
+    }
+    updateHUD();
+  }
 });
+engine.ruleMode = gameStyle;
 
 function drawRoundedRect(c, x, y, w, h, r) {
   c.beginPath();
@@ -480,10 +551,11 @@ function buildTableCache() {
   const c = tableCtx;
   c.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
+  const tTheme = meta && meta.activeTable ? meta.activeTable.theme : null;
   const woodGrad = c.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
-  woodGrad.addColorStop(0, '#4a2511');
-  woodGrad.addColorStop(0.5, '#6b3416');
-  woodGrad.addColorStop(1, '#3b1c0b');
+  woodGrad.addColorStop(0, tTheme ? tTheme.wood[0] : '#4a2511');
+  woodGrad.addColorStop(0.5, tTheme ? tTheme.wood[1] : '#6b3416');
+  woodGrad.addColorStop(1, tTheme ? tTheme.wood[2] : '#3b1c0b');
   c.fillStyle = woodGrad;
   drawRoundedRect(c, 0, 0, CANVAS_W, CANVAS_H, 28);
   c.fill();
@@ -506,14 +578,18 @@ function buildTableCache() {
   }
 
   const isUK = gameStyle === 'uk';
-  c.fillStyle = isUK ? '#064e3b' : '#0c4a6e';
+  c.fillStyle = tTheme ? tTheme.rail : (isUK ? '#064e3b' : '#0c4a6e');
   c.fillRect(PAD - 10, PAD - 10, TABLE_W + 20, TABLE_H + 20);
 
   const feltGrad = c.createRadialGradient(
     CANVAS_W / 2, CANVAS_H / 2, 40,
     CANVAS_W / 2, CANVAS_H / 2, 620
   );
-  if (isUK) {
+  if (tTheme) {
+    feltGrad.addColorStop(0, tTheme.felt[0]);
+    feltGrad.addColorStop(0.65, tTheme.felt[1]);
+    feltGrad.addColorStop(1, tTheme.felt[2]);
+  } else if (isUK) {
     feltGrad.addColorStop(0, '#16a34a');
     feltGrad.addColorStop(0.65, '#15803d');
     feltGrad.addColorStop(1, '#14532d');
@@ -861,9 +937,11 @@ bindFineAimButton('btn-aim-right', 1);
 
 document.getElementById('btn-style').addEventListener('click', (e) => {
   gameStyle = gameStyle === 'uk' ? 'us' : 'uk';
+  engine.ruleMode = gameStyle;
+  if (gameStyle === 'us') engine.shotsRemaining = 1;
   e.target.textContent = gameStyle === 'uk' ? 'Rouge/Jaune' : 'US 8-Ball';
   buildTableCache();
-  showToast(gameStyle === 'uk' ? 'Mode Classique : Rouges & Jaunes' : 'Mode US : Pleines & Rayées');
+  showToast(gameStyle === 'uk' ? 'Mode Rouge/Jaune (2 coups sur faute)' : 'Mode US 8-Ball (WPA)');
   updateHUD();
 });
 
@@ -975,6 +1053,10 @@ function updateHUD() {
   p2Card.classList.toggle('border-transparent', engine.currentPlayer !== 2);
 
   document.getElementById('p1-level').textContent = `N${profile.data.level}`;
+  const p1NameEl = document.getElementById('p1-name');
+  const p1AvEl = document.getElementById('p1-avatar');
+  if (p1NameEl && profile.data.username) p1NameEl.textContent = profile.data.username;
+  if (p1AvEl && profile.data.avatar) p1AvEl.textContent = profile.data.avatar;
   document.getElementById('p1-coins').textContent = `🪙 ${profile.data.coins}`;
   const xpPct = Math.min(100, (profile.data.xp / profile.xpForNextLevel()) * 100);
   document.getElementById('p1-xp-bar').style.width = `${xpPct}%`;
@@ -993,10 +1075,11 @@ function updateHUD() {
 
   const status = document.getElementById('status-banner');
   const pName = engine.currentPlayer === 1 ? 'Joueur 1' : (engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2');
+  const shotsTag = (engine.ruleMode === 'uk' && engine.shotsRemaining > 1) ? ` (${engine.shotsRemaining} coups)` : '';
   if (engine.state === 'ERROR') status.textContent = `Erreur : ${engine.errorReason || 'État bloqué'}`;
-  else if (engine.state === 'BALL_IN_HAND') status.textContent = `Bille en main — ${pName}`;
+  else if (engine.state === 'BALL_IN_HAND') status.textContent = `Bille en main — ${pName}${shotsTag}`;
   else if (engine.isBreakShot) status.textContent = `Casse — À ${pName}`;
-  else status.textContent = `Tour de ${pName}`;
+  else status.textContent = `Tour de ${pName}${shotsTag}`;
 
   if (engine.state === 'GAME_OVER') {
     const winName = engine.winner === 1 ? 'Joueur 1' : (engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2');
@@ -1196,9 +1279,38 @@ function drawAimAndCue() {
   ctx.closePath();
   ctx.fill();
 
-  ctx.fillStyle = skin.accent;
-  ctx.fillRect(-pullback - 186, -5.2, 6, 10.4);
-  ctx.fillRect(-pullback - cueLen + 10, -6.3, 5, 12.6);
+  if (skin.glow) {
+    ctx.save();
+    ctx.shadowColor = skin.glow;
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = skin.accent;
+    ctx.fillRect(-pullback - 186, -5.2, 6, 10.4);
+    ctx.fillRect(-pullback - cueLen + 10, -6.3, 5, 12.6);
+    ctx.restore();
+  } else {
+    ctx.fillStyle = skin.accent;
+    ctx.fillRect(-pullback - 186, -5.2, 6, 10.4);
+    ctx.fillRect(-pullback - cueLen + 10, -6.3, 5, 12.6);
+  }
+
+  // Détails stylés selon le modèle de canne
+  if (skin.pattern === 'carbon' || skin.pattern === 'neon') {
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    for (let x = -pullback - 210; x > -pullback - cueLen + 25; x -= 18) {
+      ctx.fillRect(x, -5.6, 5, 11.2);
+    }
+  } else if (skin.pattern === 'flames' || skin.pattern === 'royal') {
+    ctx.fillStyle = skin.accent;
+    ctx.fillRect(-pullback - 235, -5.8, 18, 11.6);
+    ctx.fillRect(-pullback - 275, -6.1, 8, 12.2);
+  } else if (skin.pattern === 'galaxy') {
+    ctx.fillStyle = '#ffffff';
+    for (let i = 0; i < 6; i++) {
+      ctx.beginPath();
+      ctx.arc(-pullback - 205 - i * 18, (i % 2 === 0 ? -2.2 : 2.2), 1.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
 
   ctx.restore();
 }
@@ -1304,6 +1416,7 @@ function loop(now) {
   }
 
   ctx.drawImage(tableCache, 0, 0);
+  if (meta) meta.drawLuckyShotTarget(ctx);
 
   for (const a of engine.pottingAnims) {
     const scale = 1 - a.progress * 0.55;
@@ -1337,6 +1450,240 @@ function loop(now) {
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+
+// --- 5. CÂBLAGE MÉTA-JEU (PROFIL, MULTI-TABLES, SPIN & WIN, LUCKY SHOT) ---
+if (meta) {
+  function toggleModal(id, open) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('hidden', !open);
+    el.classList.toggle('flex', open);
+  }
+
+  // A. PROFIL & POINTS
+  function openProfileModal() {
+    const d = profile.data;
+    const league = meta.getLeague(d.rankPoints || 0);
+    const input = document.getElementById('profile-username-input');
+    if (input) input.value = d.username || 'Joueur 1';
+    const badge = document.getElementById('profile-league-badge');
+    if (badge) badge.textContent = `${league.icon} ${league.name} • ${d.rankPoints || 0} pts`;
+
+    const wins = d.wins || 0;
+    const played = Math.max(wins, d.gamesPlayed || 0);
+    const rate = played > 0 ? Math.round((wins / played) * 100) : 0;
+    document.getElementById('stat-wins').textContent = wins;
+    document.getElementById('stat-winrate').textContent = `${rate}%`;
+    document.getElementById('stat-streak').textContent = d.winStreak || 0;
+    document.getElementById('stat-combo').textContent = d.bestCombo || 0;
+
+    const avBox = document.getElementById('profile-avatars');
+    if (avBox) {
+      avBox.innerHTML = '';
+      for (const av of AVATAR_CHOICES) {
+        const b = document.createElement('button');
+        b.className = `meta-avatar-btn ${d.avatar === av ? 'active' : ''}`;
+        b.textContent = av;
+        b.addEventListener('click', () => {
+          profile.data.avatar = av;
+          profile.save();
+          openProfileModal();
+          updateHUD();
+        });
+        avBox.appendChild(b);
+      }
+    }
+
+    const cuesBox = document.getElementById('profile-cues-list');
+    if (cuesBox) {
+      cuesBox.innerHTML = '';
+      const activeCue = profile.getActiveCue();
+      for (const s of CUE_SKINS) {
+        const unlocked = profile.isCueUnlocked(s);
+        const equipped = activeCue.id === s.id;
+        const row = document.createElement('div');
+        row.className = `meta-cue-row ${equipped ? 'equipped' : ''} ${!unlocked ? 'locked' : ''}`;
+
+        const info = document.createElement('div');
+        info.className = 'meta-cue-info';
+        const title = document.createElement('div');
+        title.className = 'meta-cue-name';
+        title.textContent = `${s.name} • Guide ${s.guideLen}px`;
+        const prev = document.createElement('div');
+        prev.className = 'meta-cue-preview';
+        prev.style.background = `linear-gradient(to right, ${s.butt}, ${s.accent}, ${s.shaft[0]}, ${s.shaft[1]}, ${s.tip})`;
+        info.appendChild(title);
+        info.appendChild(prev);
+
+        const btn = document.createElement('button');
+        btn.className = `meta-cue-btn ${equipped ? 'equipped' : (!unlocked ? 'locked' : '')}`;
+        if (equipped) {
+          btn.textContent = 'Équipée';
+          btn.disabled = true;
+        } else if (unlocked) {
+          btn.textContent = 'Équiper';
+          btn.addEventListener('click', () => {
+            profile.data.selectedCue = s.id;
+            profile.save();
+            openProfileModal();
+            updateHUD();
+            showToast(`🎱 Canne équipée : ${s.name}`);
+          });
+        } else {
+          btn.textContent = `🔒 ${s.minScore} pts`;
+          btn.disabled = true;
+        }
+
+        row.appendChild(info);
+        row.appendChild(btn);
+        cuesBox.appendChild(row);
+      }
+    }
+
+    const rescueBtn = document.getElementById('btn-claim-rescue');
+    if (rescueBtn) {
+      rescueBtn.classList.toggle('hidden', (profile.data.coins || 0) >= 25);
+    }
+    toggleModal('profile-modal', true);
+  }
+
+  document.getElementById('p1-card')?.addEventListener('click', openProfileModal);
+  document.getElementById('btn-close-profile')?.addEventListener('click', () => toggleModal('profile-modal', false));
+  document.getElementById('btn-save-profile')?.addEventListener('click', () => {
+    const val = (document.getElementById('profile-username-input')?.value || '').trim();
+    if (val) profile.data.username = val.slice(0, 16);
+    profile.save();
+    updateHUD();
+    toggleModal('profile-modal', false);
+    showToast('Profil mis à jour !');
+  });
+  document.getElementById('btn-claim-rescue')?.addEventListener('click', () => {
+    if (profile.data.coins < 25) {
+      profile.data.coins += 50;
+      profile.save();
+      updateHUD();
+      openProfileModal();
+      showToast('🎁 +50 🪙 de bonus secours ajoutés !');
+    }
+  });
+
+  // B. MULTI-TABLES (ARÈNES)
+  function openTablesModal() {
+    const list = document.getElementById('tables-list');
+    if (!list) return;
+    list.innerHTML = '';
+    for (const t of POOL_TABLES) {
+      const canAfford = profile.data.coins >= t.entryFee;
+      const item = document.createElement('div');
+      item.className = `meta-table-item ${meta.activeTable.id === t.id ? 'active' : ''}`;
+      item.innerHTML = `
+        <div class="meta-table-title">${t.name}</div>
+        <div class="meta-table-meta">${t.city} • IA ${DIFF_LABELS[t.aiDifficulty]}</div>
+        <div class="meta-table-prize">Pot : ${t.prize} 🪙</div>
+        <div class="meta-table-meta">Mise : ${t.entryFee} 🪙 • +${t.pointsWin} pts</div>
+      `;
+      const btn = document.createElement('button');
+      btn.className = 'meta-btn-primary';
+      btn.textContent = canAfford ? `Jouer (${t.entryFee} 🪙)` : 'Pièces insuffisantes';
+      btn.disabled = !canAfford;
+      btn.addEventListener('click', () => {
+        if (profile.data.coins < t.entryFee) return;
+        profile.data.coins -= t.entryFee;
+        profile.save();
+        meta.activeTable = t;
+        meta.luckyShot.active = false;
+        gameStyle = t.ruleMode;
+        engine.ruleMode = t.ruleMode;
+        engine.aiDifficulty = t.aiDifficulty;
+        engine.vsAI = true;
+        document.getElementById('btn-style').textContent = gameStyle === 'uk' ? 'Rouge/Jaune' : 'US 8-Ball';
+        document.getElementById('btn-diff').textContent = `IA: ${DIFF_LABELS[t.aiDifficulty]}`;
+        document.getElementById('p2-name').textContent = `IA ${DIFF_LABELS[t.aiDifficulty]}`;
+        buildTableCache();
+        aiPlan = null;
+        strikeAnim = null;
+        engine.resetGame();
+        toggleModal('tables-modal', false);
+        showToast(`🏆 Table ${t.name} • Pot ${t.prize} 🪙 !`);
+      });
+      item.appendChild(btn);
+      list.appendChild(item);
+    }
+    toggleModal('tables-modal', true);
+  }
+
+  document.getElementById('btn-tables')?.addEventListener('click', openTablesModal);
+  document.getElementById('btn-close-tables')?.addEventListener('click', () => toggleModal('tables-modal', false));
+
+  // C. ROUE SPIN & WIN
+  const spinCanvas = document.getElementById('spin-canvas');
+  function openSpinModal() {
+    meta.drawWheel(spinCanvas, meta.spinState.angle);
+    const canSpin = meta.canSpinNow(profile);
+    const btn = document.getElementById('btn-do-spin');
+    const st = document.getElementById('spin-status');
+    if (btn) btn.disabled = !canSpin || meta.spinState.spinning;
+    if (st) st.textContent = canSpin ? '1 tour gratuit disponible !' : `Prochain tour dans ${meta.formatRemainingTime(profile.data.lastSpinAt)}`;
+    toggleModal('spin-modal', true);
+  }
+
+  document.getElementById('btn-spin')?.addEventListener('click', openSpinModal);
+  document.getElementById('btn-close-spin')?.addEventListener('click', () => {
+    if (!meta.spinState.spinning) toggleModal('spin-modal', false);
+  });
+
+  document.getElementById('btn-do-spin')?.addEventListener('click', () => {
+    if (meta.spinState.spinning || !meta.canSpinNow(profile)) return;
+    meta.spinState.spinning = true;
+    document.getElementById('btn-do-spin').disabled = true;
+
+    const segIdx = meta.pickWeightedSegment();
+    const n = SPIN_SEGMENTS.length;
+    const slice = (Math.PI * 2) / n;
+    // La flèche est en haut (-Math.PI / 2)
+    const targetMod = (-Math.PI / 2) - (segIdx * slice + slice / 2);
+    const startAngle = meta.spinState.angle;
+    const extraSpins = Math.PI * 2 * (5 + Math.floor(Math.random() * 2));
+    const endAngle = startAngle + extraSpins + ((targetMod - startAngle) % (Math.PI * 2) + Math.PI * 2) % (Math.PI * 2);
+    const duration = 3600;
+    const startTime = performance.now();
+
+    function animWheel(now) {
+      const t = Math.min(1, (now - startTime) / duration);
+      const ease = 1 - Math.pow(1 - t, 3);
+      meta.spinState.angle = startAngle + (endAngle - startAngle) * ease;
+      meta.drawWheel(spinCanvas, meta.spinState.angle);
+      if (t < 1) {
+        requestAnimationFrame(animWheel);
+      } else {
+        meta.spinState.spinning = false;
+        const won = SPIN_SEGMENTS[segIdx];
+        profile.data.lastSpinAt = Date.now();
+        if (won.lucky > 0) profile.data.freeLuckyShots = (profile.data.freeLuckyShots || 0) + won.lucky;
+        profile.addRewards(won.xp, won.coins);
+        audio.playChime([523.25, 659.25, 783.99, 1046.5]);
+        document.getElementById('spin-status').textContent = `🎉 Gagné : ${won.label} !`;
+        updateHUD();
+      }
+    }
+    requestAnimationFrame(animWheel);
+  });
+
+  // D. LUCKY SHOT
+  document.getElementById('btn-lucky')?.addEventListener('click', () => {
+    if (!meta.canPlayLuckyShot(profile)) {
+      showToast(`🎯 Lucky Shot disponible dans ${meta.formatRemainingTime(profile.data.lastLuckyShotAt)}`);
+      return;
+    }
+    aiPlan = null;
+    strikeAnim = null;
+    if (isUserPaused) setUserPaused(false);
+    meta.setupLuckyShot(engine);
+    showToast('🎯 LUCKY SHOT : 1 coup pour placer la bille au centre !');
+    updateHUD();
   });
 }
 
