@@ -366,6 +366,7 @@ let gameStyle = 'uk';
 let aimAngle = 0;
 let shotPower = 0;
 let isDraggingPower = false;
+let powerUiReady = false;
 let isAimingCanvas = false;
 let spin = { x: 0, y: 0 };
 
@@ -574,7 +575,7 @@ function resizeCanvas() {
   canvas.height = Math.floor(POOL_CONFIG.CANVAS_H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  if (typeof updatePowerUI === 'function' && typeof powerTrack !== 'undefined') {
+  if (powerUiReady) {
     updatePowerUI(shotPower);
   }
 }
@@ -662,6 +663,7 @@ const powerTrack = document.getElementById('power-track');
 const powerFill = document.getElementById('power-fill');
 const powerCue = document.getElementById('power-cue');
 const powerPct = document.getElementById('power-pct');
+powerUiReady = true;
 
 function isPowerHorizontal() {
   const rect = powerTrack.getBoundingClientRect();
