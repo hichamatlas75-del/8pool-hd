@@ -37,6 +37,7 @@
           <div id="p1-xp-bar" class="h-full bg-gradient-to-r from-sky-400 to-amber-400 transition-all duration-500" style="width: 0%"></div>
         </div>
         <div id="p1-balls" class="flex items-center gap-1 mt-1 h-4 overflow-hidden"></div>
+        <div class="shot-clock-track"><div id="p1-timer" class="shot-clock-fill" style="width:100%"></div></div>
       </div>
     </div>
 
@@ -70,6 +71,12 @@
         <button id="btn-lucky" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-xs transition" title="Lucky Shot">
           🎯
         </button>
+        <button id="btn-missions" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-xs transition" title="Missions quotidiennes">
+          📋
+        </button>
+        <button id="btn-shop" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-xs transition" title="Boutique Cannes & Tapis">
+          🛒
+        </button>
         <button id="btn-fullscreen" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs transition" title="Plein écran">
           ⛶
         </button>
@@ -91,6 +98,7 @@
         </div>
         <div id="p2-cue-label" class="text-[10px] text-slate-400 mt-0.5 truncate">Queue : Érable</div>
         <div id="p2-balls" class="flex items-center justify-end gap-1 mt-1 h-4 overflow-hidden"></div>
+        <div class="shot-clock-track"><div id="p2-timer" class="shot-clock-fill" style="width:100%"></div></div>
       </div>
     </div>
   </header>
@@ -102,6 +110,7 @@
       <span class="text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">Force</span>
       <div id="power-track" class="relative w-10 sm:w-12 h-52 sm:h-64 rounded-full bg-slate-900/90 border-2 border-white/15 shadow-2xl overflow-hidden cursor-ns-resize touch-none">
         <div id="power-fill" class="absolute top-0 left-0 w-full h-0 bg-gradient-to-b from-emerald-400 via-amber-400 to-red-600 transition-none"></div>
+        <div id="power-last" class="power-last-marker hidden"></div>
         <div id="power-cue" class="absolute left-1/2 -translate-x-1/2 top-2 w-2.5 h-36 rounded-full bg-gradient-to-b from-sky-400 via-amber-100 to-amber-800 shadow-md pointer-events-none"></div>
       </div>
       <span id="power-pct" class="text-[11px] font-mono font-bold text-amber-400 mt-1">0%</span>
@@ -208,6 +217,46 @@
       </div>
       <div id="spin-status" class="meta-subtitle">1 tour gratuit toutes les 24h !</div>
       <button id="btn-do-spin" class="meta-btn-primary">Lancer la roue !</button>
+    </div>
+  </div>
+
+
+  <!-- OVERLAY MATCHMAKING VS -->
+  <div id="vs-overlay" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden items-center justify-center z-50 p-4 pointer-events-none">
+    <div class="vs-card">
+      <div id="vs-arena-name" class="vs-arena">🏆 Fès Club • Pot 50 🪙</div>
+      <div class="vs-row">
+        <div class="vs-player"><span id="vs-p1-name">Joueur 1</span></div>
+        <div class="vs-badge">VS</div>
+        <div class="vs-player"><span id="vs-p2-name">IA Pro</span></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL MISSIONS QUOTIDIENNES -->
+  <div id="missions-modal" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="meta-card">
+      <div class="meta-header">
+        <h2>📋 Missions du jour</h2>
+        <button id="btn-close-missions" class="meta-close">✕</button>
+      </div>
+      <p class="meta-subtitle">Complétez vos défis quotidiens pour gagner des pièces et de l'XP.</p>
+      <div id="missions-list" class="meta-cues-list" style="max-height: 260px;"></div>
+    </div>
+  </div>
+
+  <!-- MODAL BOUTIQUE CANNES & TAPIS -->
+  <div id="shop-modal" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="meta-card meta-card-wide">
+      <div class="meta-header">
+        <h2>🛒 Boutique Pro</h2>
+        <button id="btn-close-shop" class="meta-close">✕</button>
+      </div>
+      <p class="meta-subtitle">Personnalisez votre tapis et débloquez des cannes exclusives avec vos 🪙.</p>
+      <div class="meta-cues-title">🎨 Tapis de table</div>
+      <div id="shop-felts-list" class="meta-tables-grid" style="margin-bottom: 1rem;"></div>
+      <div class="meta-cues-title">🎱 Cannes Boutique (achat direct)</div>
+      <div id="shop-cues-list" class="meta-cues-list" style="max-height: 180px;"></div>
     </div>
   </div>
 

@@ -66,7 +66,8 @@ class PlayerProfile {
 
   isCueUnlocked(skin) {
     const pts = this.data.rankPoints || 0;
-    return pts >= skin.minScore || this.data.level >= skin.minLevel;
+    const owned = Array.isArray(this.data.ownedCues) && this.data.ownedCues.includes(skin.id);
+    return owned || pts >= skin.minScore || this.data.level >= skin.minLevel;
   }
 
   getUnlockedCues() {
@@ -385,6 +386,18 @@ let aimDragDistance = 0;
 let aimDownPos = null;
 let fineAimDir = 0; // -1 (gauche), 0 (neutre), 1 (droite)
 let shotPower = 0;
+let lastShotPower = 0;
+const SHOT_CLOCK_MAX = 30;
+let shotClock = SHOT_CLOCK_MAX;
+let lastClockBeepSec = 6;
+let isDraggingCueBall = false;
+let cueBallDragValid = true;
+
+function vibrate(pattern) {
+  try {
+    if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(pattern);
+  } catch (_) {}
+}
 let isDraggingPower = false;
 let powerUiReady = false;
 let isAimingCanvas = false;
@@ -406,6 +419,7 @@ engine = new PoolEngine({
     audio.playCueStrike(intensity);
     fx.spawnSparks(x, y, '#7dd3fc', 7, 2.5);
     if (isBreak && intensity > 0.65) {
+      vibrate(35);
       fx.shake = 6 * intensity;
       fx.spawnText(x, y - 24, 'CASSE !', '#38bdf8');
     }
@@ -416,13 +430,14 @@ engine = new PoolEngine({
       fx.spawnSparks(x, y, '#fef08a', Math.floor(4 + intensity * 6), 2.5 + intensity * 2.5);
       fx.spawnShockwave(x, y, 'rgba(255,255,255,0.55)', 24 + intensity * 18);
     }
-    if (intensity > 0.85) fx.shake = Math.max(fx.shake, 4);
+    if (intensity > 0.85) { fx.shake = Math.max(fx.shake, 4); vibrate(18); }
   },
   railHit: ({ intensity }) => {
     audio.playRailHit(intensity);
   },
   pocketed: ({ x, y, ballNum }) => {
     audio.playPocket();
+    vibrate([12, 20, 12]);
     fx.spawnShockwave(x, y, '#34d399', 42);
     fx.spawnSparks(x, y, ballNum === 0 ? '#ef4444' : '#fbbf24', 12, 3.5);
   },
@@ -435,6 +450,10 @@ engine = new PoolEngine({
         showToast(`🎉 Niveau ${profile.data.level} atteint ! Queue ${profile.getActiveCue().name}`);
       }
       updateHUD();
+    }
+    if (meta && payload.player === 1 && payload.pots > 0) {
+      meta.recordMissionProgress(profile, 'pots', payload.pots);
+      if (payload.combo >= 2) meta.recordMissionProgress(profile, 'combo', 1);
     }
     if (payload.player === 1 && payload.combo > (profile.data.bestCombo || 0)) {
       profile.data.bestCombo = payload.combo;
@@ -481,6 +500,7 @@ engine = new PoolEngine({
         profile.data.coins += prize;
         profile.data.rankPoints = (profile.data.rankPoints || 0) + pts;
         profile.data.winStreak = (profile.data.winStreak || 0) + 1;
+        meta.recordMissionProgress(profile, 'wins', 1);
         const newlyUnlocked = profile.getUnlockedCues().filter((c) => !prevUnlocked.has(c.id));
         if (newlyUnlocked.length > 0) {
           const bestNew = newlyUnlocked[newlyUnlocked.length - 1];
@@ -527,6 +547,10 @@ engine = new PoolEngine({
         }, 1400);
       }
     }
+    if (engine.state === 'AIMING' || engine.state === 'BALL_IN_HAND') {
+      shotClock = SHOT_CLOCK_MAX;
+      lastClockBeepSec = 6;
+    }
     updateHUD();
   }
 });
@@ -551,7 +575,7 @@ function buildTableCache() {
   const c = tableCtx;
   c.clearRect(0, 0, CANVAS_W, CANVAS_H);
 
-  const tTheme = meta && meta.activeTable ? meta.activeTable.theme : null;
+  const tTheme = meta ? meta.getActiveTheme(profile) : null;
   const woodGrad = c.createLinearGradient(0, 0, CANVAS_W, CANVAS_H);
   woodGrad.addColorStop(0, tTheme ? tTheme.wood[0] : '#4a2511');
   woodGrad.addColorStop(0.5, tTheme ? tTheme.wood[1] : '#6b3416');
@@ -659,6 +683,7 @@ function resizeCanvas() {
 
   if (powerUiReady) {
     updatePowerUI(shotPower);
+    updateLastPowerMarker();
   }
 }
 
@@ -708,11 +733,14 @@ canvas.addEventListener('pointerdown', (e) => {
   const pos = getCanvasCoords(e.clientX, e.clientY);
 
   if (engine.state === 'BALL_IN_HAND') {
-    if (engine.isValidCuePos(pos.x, pos.y)) {
+    isDraggingCueBall = true;
+    cueBallDragValid = engine.isValidCuePos(pos.x, pos.y);
+    if (cueBallDragValid) {
       engine.cueBall.x = pos.x;
       engine.cueBall.y = pos.y;
-      engine.state = 'AIMING';
-      updateHUD();
+    }
+    if (canvas.setPointerCapture) {
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     }
     return;
   }
@@ -733,7 +761,9 @@ window.addEventListener('pointermove', (e) => {
   if (isUserPaused || isBackgroundPaused) return;
   if (engine.state === 'BALL_IN_HAND' && !(engine.vsAI && engine.currentPlayer === 2)) {
     const pos = getCanvasCoords(e.clientX, e.clientY);
-    if (engine.isValidCuePos(pos.x, pos.y)) {
+    const valid = engine.isValidCuePos(pos.x, pos.y);
+    cueBallDragValid = valid;
+    if (valid) {
       engine.cueBall.x = pos.x;
       engine.cueBall.y = pos.y;
     }
@@ -769,6 +799,14 @@ window.addEventListener('pointermove', (e) => {
 }, { passive: false });
 
 window.addEventListener('pointerup', (e) => {
+  if (isDraggingCueBall && engine.state === 'BALL_IN_HAND') {
+    isDraggingCueBall = false;
+    if (cueBallDragValid && engine.isValidCuePos(engine.cueBall.x, engine.cueBall.y)) {
+      engine.state = 'AIMING';
+      updateHUD();
+    }
+    return;
+  }
   if (!isAimingCanvas) return;
   if (activeAimPointerId !== null && e.pointerId !== activeAimPointerId) return;
 
@@ -816,6 +854,23 @@ function getPowerRatioFromEvent(e) {
   return (e.clientY - rect.top) / rect.height;
 }
 
+function updateLastPowerMarker() {
+  const marker = document.getElementById('power-last');
+  if (!marker) return;
+  if (lastShotPower <= 0.06) {
+    marker.classList.add('hidden');
+    return;
+  }
+  marker.classList.remove('hidden');
+  if (isPowerHorizontal()) {
+    marker.style.left = `${lastShotPower * 100}%`;
+    marker.style.top = '0';
+  } else {
+    marker.style.top = `${lastShotPower * 100}%`;
+    marker.style.left = '0';
+  }
+}
+
 function updatePowerUI(p) {
   shotPower = Math.max(0, Math.min(1, p));
   const horizontal = isPowerHorizontal();
@@ -842,6 +897,8 @@ function releasePowerShot() {
   isDraggingPower = false;
   activePowerPointerId = null;
   if (shotPower > 0.06 && engine.state === 'AIMING' && !isUserPaused && !isBackgroundPaused) {
+    lastShotPower = shotPower;
+    updateLastPowerMarker();
     triggerSmoothStrike(aimAngle, shotPower, spin.x, spin.y);
     resetSpin();
   }
@@ -1203,8 +1260,11 @@ function drawAimAndCue() {
 
   if (!strikeAnim) {
     const ray = engine.computeAimRay(aimAngle);
+    const isLucky = meta && meta.luckyShot.active;
+    const isIllegal = !isLucky && ray.hitBall && typeof engine.isLegalTargetBall === 'function' && !engine.isLegalTargetBall(ray.hitBall.num);
+
     ctx.save();
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.8)';
+    ctx.strokeStyle = isIllegal ? 'rgba(239, 68, 68, 0.9)' : 'rgba(255, 255, 255, 0.8)';
     ctx.lineWidth = 2;
     ctx.setLineDash([7, 6]);
     ctx.beginPath();
@@ -1215,11 +1275,20 @@ function drawAimAndCue() {
 
     ctx.beginPath();
     ctx.arc(ray.endX, ray.endY, POOL_CONFIG.BALL_R, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
-    ctx.lineWidth = 1.8;
+    ctx.strokeStyle = isIllegal ? '#ef4444' : 'rgba(255, 255, 255, 0.88)';
+    ctx.lineWidth = isIllegal ? 2.4 : 1.8;
     ctx.stroke();
 
-    if (ray.hitBall && ray.targetDir) {
+    if (isIllegal) {
+      // Cercle rouge barré façon 8 Ball Pool sur bille illégale
+      const rCross = POOL_CONFIG.BALL_R * 0.65;
+      ctx.beginPath();
+      ctx.moveTo(ray.endX - rCross, ray.endY - rCross);
+      ctx.lineTo(ray.endX + rCross, ray.endY + rCross);
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    } else if (ray.hitBall && ray.targetDir) {
       ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 2.6;
       ctx.beginPath();
@@ -1405,6 +1474,37 @@ function loop(now) {
     }
   }
 
+  // Shot Clock 30s (uniquement hors Lucky Shot, hors IA, en phase AIMING/BALL_IN_HAND)
+  const isHumanTurn = (engine.state === 'AIMING' || engine.state === 'BALL_IN_HAND') && !strikeAnim && !(engine.vsAI && engine.currentPlayer === 2) && !(meta && meta.luckyShot.active);
+  if (isHumanTurn) {
+    shotClock = Math.max(0, shotClock - dt);
+    const secLeft = Math.ceil(shotClock);
+    if (secLeft <= 5 && secLeft > 0 && secLeft < lastClockBeepSec) {
+      lastClockBeepSec = secLeft;
+      audio.playChime([880]);
+    }
+    const pct = Math.max(0, (shotClock / SHOT_CLOCK_MAX) * 100);
+    const t1 = document.getElementById('p1-timer');
+    const t2 = document.getElementById('p2-timer');
+    if (t1) {
+      t1.style.width = engine.currentPlayer === 1 ? `${pct}%` : '0%';
+      t1.classList.toggle('danger', engine.currentPlayer === 1 && shotClock <= 5);
+    }
+    if (t2) {
+      t2.style.width = engine.currentPlayer === 2 ? `${pct}%` : '0%';
+      t2.classList.toggle('danger', engine.currentPlayer === 2 && shotClock <= 5);
+    }
+    if (shotClock <= 0 && typeof engine.forceTimeoutFoul === 'function') {
+      shotClock = SHOT_CLOCK_MAX;
+      engine.forceTimeoutFoul();
+    }
+  } else {
+    const t1 = document.getElementById('p1-timer');
+    const t2 = document.getElementById('p2-timer');
+    if (t1) t1.style.width = engine.currentPlayer === 1 ? '100%' : '0%';
+    if (t2) t2.style.width = engine.currentPlayer === 2 ? '100%' : '0%';
+  }
+
   engine.update(dt);
   fx.update(dt);
 
@@ -1430,8 +1530,8 @@ function loop(now) {
 
   if (engine.state === 'BALL_IN_HAND') {
     ctx.beginPath();
-    ctx.arc(engine.cueBall.x, engine.cueBall.y, POOL_CONFIG.BALL_R + 7, 0, Math.PI * 2);
-    ctx.strokeStyle = '#34d399';
+    ctx.arc(engine.cueBall.x, engine.cueBall.y, POOL_CONFIG.BALL_R + 8, 0, Math.PI * 2);
+    ctx.strokeStyle = cueBallDragValid ? '#34d399' : '#ef4444';
     ctx.lineWidth = 3;
     ctx.setLineDash([5, 4]);
     ctx.stroke();
@@ -1685,6 +1785,200 @@ if (meta) {
     showToast('🎯 LUCKY SHOT : 1 coup pour placer la bille au centre !');
     updateHUD();
   });
+
+  // E. OVERLAY MATCHMAKING VS
+  let vsTimer = null;
+  function showVsIntro() {
+    const overlay = document.getElementById('vs-overlay');
+    if (!overlay) return;
+    const t = meta.activeTable || POOL_TABLES[0];
+    document.getElementById('vs-arena-name').textContent = `🏆 ${t.name} • Pot ${t.prize} 🪙`;
+    document.getElementById('vs-p1-name').textContent = profile.data.username || 'Joueur 1';
+    document.getElementById('vs-p2-name').textContent = engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2';
+    overlay.classList.remove('hidden');
+    overlay.classList.add('flex');
+    clearTimeout(vsTimer);
+    vsTimer = setTimeout(() => {
+      overlay.classList.add('hidden');
+      overlay.classList.remove('flex');
+    }, 1350);
+  }
+
+  // Déclencher VS intro lors du choix d'une table ou nouvelle partie
+  document.getElementById('btn-restart')?.addEventListener('click', showVsIntro);
+  document.getElementById('btn-play-again')?.addEventListener('click', showVsIntro);
+
+  // F. MISSIONS QUOTIDIENNES
+  function openMissionsModal() {
+    const list = document.getElementById('missions-list');
+    if (!list) return;
+    const mData = meta.ensureDailyMissions(profile);
+    list.innerHTML = '';
+    for (const def of DAILY_MISSIONS_DEF) {
+      const it = mData.items.find((x) => x.id === def.id) || { progress: 0, claimed: false };
+      const done = it.progress >= def.target;
+      const row = document.createElement('div');
+      row.className = `meta-cue-row ${it.claimed ? 'locked' : (done ? 'equipped' : '')}`;
+
+      const info = document.createElement('div');
+      info.className = 'meta-cue-info';
+      const title = document.createElement('div');
+      title.className = 'meta-cue-name';
+      title.textContent = `${def.label} (${it.progress}/${def.target})`;
+      const sub = document.createElement('div');
+      sub.className = 'meta-table-meta';
+      sub.style.textAlign = 'left';
+      sub.textContent = `Récompense : +${def.coins} 🪙 • +${def.xp} XP`;
+      info.appendChild(title);
+      info.appendChild(sub);
+
+      const btn = document.createElement('button');
+      btn.className = `meta-cue-btn ${it.claimed ? 'locked' : (done ? 'equipped' : 'locked')}`;
+      if (it.claimed) {
+        btn.textContent = 'Réclamé ✓';
+        btn.disabled = true;
+      } else if (done) {
+        btn.textContent = 'Réclamer';
+        btn.addEventListener('click', () => {
+          const claimed = meta.claimMission(profile, def.id);
+          if (claimed) {
+            audio.playChime([523.25, 659.25, 783.99, 1046.5]);
+            showToast(`📋 Mission validée : +${claimed.coins} 🪙 • +${claimed.xp} XP !`);
+            openMissionsModal();
+            updateHUD();
+          }
+        });
+      } else {
+        btn.textContent = 'En cours';
+        btn.disabled = true;
+      }
+
+      row.appendChild(info);
+      row.appendChild(btn);
+      list.appendChild(row);
+    }
+    toggleModal('missions-modal', true);
+  }
+
+  document.getElementById('btn-missions')?.addEventListener('click', openMissionsModal);
+  document.getElementById('btn-close-missions')?.addEventListener('click', () => toggleModal('missions-modal', false));
+
+  // G. BOUTIQUE CANNES & TAPIS
+  function openShopModal() {
+    const feltsBox = document.getElementById('shop-felts-list');
+    if (feltsBox) {
+      feltsBox.innerHTML = '';
+      for (const f of SHOP_FELTS) {
+        const owned = profile.data.ownedFelts.includes(f.id);
+        const equipped = profile.data.selectedFelt === f.id;
+        const card = document.createElement('div');
+        card.className = `meta-table-item ${equipped ? 'active' : ''}`;
+        const swatchColor = f.theme ? f.theme.felt[0] : '#16a34a';
+        card.innerHTML = `
+          <div style="height:22px;border-radius:6px;background:${swatchColor};border:1px solid rgba(255,255,255,0.25);"></div>
+          <div class="meta-table-title">${f.name}</div>
+          <div class="meta-table-meta">${f.price === 0 ? 'Gratuit' : `${f.price} 🪙`}</div>
+        `;
+        const btn = document.createElement('button');
+        btn.className = 'meta-btn-primary';
+        if (equipped) {
+          btn.textContent = 'Équipé';
+          btn.disabled = true;
+        } else if (owned) {
+          btn.textContent = 'Équiper';
+          btn.addEventListener('click', () => {
+            profile.data.selectedFelt = f.id;
+            profile.save();
+            buildTableCache();
+            openShopModal();
+            showToast(`🎨 Tapis équipé : ${f.name}`);
+          });
+        } else {
+          btn.textContent = `Acheter (${f.price} 🪙)`;
+          btn.disabled = profile.data.coins < f.price;
+          btn.addEventListener('click', () => {
+            if (profile.data.coins < f.price) return;
+            profile.data.coins -= f.price;
+            profile.data.ownedFelts.push(f.id);
+            profile.data.selectedFelt = f.id;
+            profile.save();
+            buildTableCache();
+            audio.playChime([523.25, 659.25, 783.99]);
+            openShopModal();
+            updateHUD();
+            showToast(`🛒 Tapis acheté : ${f.name} !`);
+          });
+        }
+        card.appendChild(btn);
+        feltsBox.appendChild(card);
+      }
+    }
+
+    const cuesBox = document.getElementById('shop-cues-list');
+    if (cuesBox) {
+      cuesBox.innerHTML = '';
+      const activeCue = profile.getActiveCue();
+      for (const s of CUE_SKINS) {
+        if (s.minScore === 0) continue;
+        const price = s.minScore * 2;
+        const unlocked = profile.isCueUnlocked(s);
+        const equipped = activeCue.id === s.id;
+        const row = document.createElement('div');
+        row.className = `meta-cue-row ${equipped ? 'equipped' : ''}`;
+
+        const info = document.createElement('div');
+        info.className = 'meta-cue-info';
+        const title = document.createElement('div');
+        title.className = 'meta-cue-name';
+        title.textContent = `${s.name} • Guide ${s.guideLen}px`;
+        const prev = document.createElement('div');
+        prev.className = 'meta-cue-preview';
+        prev.style.background = `linear-gradient(to right, ${s.butt}, ${s.accent}, ${s.shaft[0]}, ${s.shaft[1]}, ${s.tip})`;
+        info.appendChild(title);
+        info.appendChild(prev);
+
+        const btn = document.createElement('button');
+        btn.className = `meta-cue-btn ${equipped ? 'equipped' : ''}`;
+        if (equipped) {
+          btn.textContent = 'Équipée';
+          btn.disabled = true;
+        } else if (unlocked) {
+          btn.textContent = 'Équiper';
+          btn.addEventListener('click', () => {
+            profile.data.selectedCue = s.id;
+            profile.save();
+            openShopModal();
+            updateHUD();
+          });
+        } else {
+          btn.textContent = `Acheter ${price} 🪙`;
+          btn.disabled = profile.data.coins < price;
+          if (btn.disabled) btn.classList.add('locked');
+          btn.addEventListener('click', () => {
+            if (profile.data.coins < price) return;
+            profile.data.coins -= price;
+            if (!Array.isArray(profile.data.ownedCues)) profile.data.ownedCues = [];
+            profile.data.ownedCues.push(s.id);
+            profile.data.selectedCue = s.id;
+            profile.save();
+            audio.playChime([523.25, 659.25, 783.99, 1046.5]);
+            openShopModal();
+            updateHUD();
+            showToast(`🎱 Canne achetée & équipée : ${s.name} !`);
+          });
+        }
+
+        row.appendChild(info);
+        row.appendChild(btn);
+        cuesBox.appendChild(row);
+      }
+    }
+
+    toggleModal('shop-modal', true);
+  }
+
+  document.getElementById('btn-shop')?.addEventListener('click', openShopModal);
+  document.getElementById('btn-close-shop')?.addEventListener('click', () => toggleModal('shop-modal', false));
 }
 
 updateHUD();

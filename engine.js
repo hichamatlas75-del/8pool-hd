@@ -191,6 +191,34 @@ class PoolEngine {
     return this.balls.filter(b => !b.potted && this.getBallGroup(b.num) === group).length;
   }
 
+  isLegalTargetBall(ballNum, player = this.currentPlayer) {
+    if (ballNum === 0) return false;
+    if (this.isBreakShot) return true;
+    const myGroup = this.groups[player];
+    if (myGroup === null) return ballNum !== 8;
+    const targetGroup = this.getRemainingCount(myGroup) === 0 ? 'eight' : myGroup;
+    return this.getBallGroup(ballNum) === targetGroup;
+  }
+
+  forceTimeoutFoul() {
+    if (this.state !== 'AIMING' && this.state !== 'BALL_IN_HAND') return;
+    const p = this.currentPlayer;
+    const opp = p === 1 ? 2 : 1;
+    this.comboCount = 0;
+    this.currentPlayer = opp;
+    this.shotsRemaining = this.ruleMode === 'uk' ? 2 : 1;
+    this.state = (this.vsAI && this.currentPlayer === 2) ? 'AIMING' : 'BALL_IN_HAND';
+    this._emit('foul', {
+      reason: 'Temps écoulé !',
+      twoShots: this.ruleMode === 'uk',
+      cuePotted: false
+    });
+    this._emit('stateChange');
+    if (this.vsAI && this.currentPlayer === 2 && this.state === 'AIMING') {
+      this.scheduleAITurn(600);
+    }
+  }
+
   shoot(angle, power, spinX = 0, spinY = 0) {
     if (this.state !== 'AIMING') return;
     const clampedPower = Math.max(0.08, Math.min(1, power));
@@ -833,6 +861,23 @@ class PoolEngine {
     return { endX, endY, hitBall, targetDir, cueDeflect };
   }
 
+  _isPathClear(x1, y1, x2, y2, ignoreNums = []) {
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const lenSq = dx * dx + dy * dy;
+    if (lenSq < 1) return true;
+    const minClear = POOL_CONFIG.BALL_R * 2.05;
+    for (const b of this.balls) {
+      if (b.potted || ignoreNums.includes(b.num)) continue;
+      const t = ((b.x - x1) * dx + (b.y - y1) * dy) / lenSq;
+      if (t <= 0.05 || t >= 0.95) continue;
+      const px = x1 + t * dx;
+      const py = y1 + t * dy;
+      if (Math.hypot(b.x - px, b.y - py) < minClear) return false;
+    }
+    return true;
+  }
+
   playAITurn(expectedGameId = this.gameId) {
     if (expectedGameId !== this.gameId || this.paused || this.state !== 'AIMING' || this.currentPlayer !== 2) return;
 
@@ -871,6 +916,7 @@ class PoolEngine {
 
         const ray = this.computeAimRay(angle);
         if (!ray.hitBall || ray.hitBall.num !== tb.num) continue;
+        if (!this._isPathClear(tb.x, tb.y, p.x, p.y, [0, tb.num])) continue;
 
         const score = cutQuality * 120 - distPocket * 0.08 - distCue * 0.05;
         if (score > bestScore) {

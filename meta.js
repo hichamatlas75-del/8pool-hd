@@ -89,6 +89,21 @@ const LUCKY_RINGS = [
 
 const AVATAR_CHOICES = ['J1', '🎱', '🦁', '👑', '🔥', '⚡'];
 
+
+const DAILY_MISSIONS_DEF = [
+  { id: 'pot5',   label: 'Empocher 5 billes',       type: 'pots',  target: 5, coins: 75,  xp: 40 },
+  { id: 'combo2', label: 'Réussir un combo ×2',     type: 'combo', target: 1, coins: 100, xp: 50 },
+  { id: 'win1',   label: 'Gagner 1 match',          type: 'wins',  target: 1, coins: 150, xp: 80 }
+];
+
+const SHOP_FELTS = [
+  { id: 'default',  name: 'Tapis Arène (Auto)', price: 0,   theme: null },
+  { id: 'emerald',  name: 'Émeraude Pro',       price: 120, theme: { rail: '#064e3b', felt: ['#10b981', '#059669', '#064e3b'], wood: ['#4a2511', '#6b3416', '#3b1c0b'] } },
+  { id: 'royal',    name: 'Bleu Tournoi',       price: 200, theme: { rail: '#0c4a6e', felt: ['#0284c7', '#0369a1', '#0c4a6e'], wood: ['#3f1d0b', '#78350f', '#290f02'] } },
+  { id: 'crimson',  name: 'Velours Bordeaux',   price: 350, theme: { rail: '#7f1d1d', felt: ['#b91c1c', '#991b1b', '#450a0a'], wood: ['#1e293b', '#334155', '#0f172a'] } },
+  { id: 'obsidian', name: 'Noir Obsidienne',    price: 500, theme: { rail: '#1e293b', felt: ['#1e293b', '#0f172a', '#020617'], wood: ['#78350f', '#d97706', '#451a03'] } }
+];
+
 class MetaManager {
   constructor() {
     this.activeTable = POOL_TABLES[0];
@@ -115,7 +130,54 @@ class MetaManager {
     if (typeof d.lastSpinAt !== 'number' || !Number.isFinite(d.lastSpinAt)) d.lastSpinAt = 0;
     if (typeof d.lastLuckyShotAt !== 'number' || !Number.isFinite(d.lastLuckyShotAt)) d.lastLuckyShotAt = 0;
     if (typeof d.freeLuckyShots !== 'number' || !Number.isFinite(d.freeLuckyShots)) d.freeLuckyShots = 1;
+    if (!Array.isArray(d.ownedFelts)) d.ownedFelts = ['default'];
+    if (typeof d.selectedFelt !== 'string') d.selectedFelt = 'default';
+    if (!Array.isArray(d.ownedCues)) d.ownedCues = [];
+    this.ensureDailyMissions(profile, false);
     profile.save();
+  }
+
+  ensureDailyMissions(profile, shouldSave = true) {
+    const today = new Date().toISOString().slice(0, 10);
+    if (!profile.data.missions || profile.data.missions.date !== today) {
+      profile.data.missions = {
+        date: today,
+        items: DAILY_MISSIONS_DEF.map((m) => ({ id: m.id, progress: 0, claimed: false }))
+      };
+      if (shouldSave) profile.save();
+    }
+    return profile.data.missions;
+  }
+
+  recordMissionProgress(profile, type, amount = 1) {
+    const mData = this.ensureDailyMissions(profile, false);
+    let changed = false;
+    for (const def of DAILY_MISSIONS_DEF) {
+      if (def.type !== type) continue;
+      const item = mData.items.find((it) => it.id === def.id);
+      if (item && !item.claimed && item.progress < def.target) {
+        item.progress = Math.min(def.target, item.progress + amount);
+        changed = true;
+      }
+    }
+    if (changed) profile.save();
+  }
+
+  claimMission(profile, id) {
+    const mData = this.ensureDailyMissions(profile, false);
+    const def = DAILY_MISSIONS_DEF.find((d) => d.id === id);
+    const item = mData.items.find((it) => it.id === id);
+    if (!def || !item || item.claimed || item.progress < def.target) return null;
+    item.claimed = true;
+    profile.addRewards(def.xp, def.coins);
+    return def;
+  }
+
+  getActiveTheme(profile) {
+    const feltId = profile?.data?.selectedFelt || 'default';
+    const custom = SHOP_FELTS.find((f) => f.id === feltId && f.theme);
+    if (custom) return custom.theme;
+    return this.activeTable ? this.activeTable.theme : null;
   }
 
   getLeague(points) {
