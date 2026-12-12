@@ -77,11 +77,12 @@ let isDraggingPower = false;
 let isAimingCanvas = false;
 let spin = { x: 0, y: 0 };
 
-const engine = new PoolEngine({
+let engine = null;
+engine = new PoolEngine({
   sound: ({ type, intensity }) => audio.play(type, intensity),
   toast: (msg) => showToast(msg),
   aiAim: ({ angle }) => { aimAngle = angle; },
-  stateChange: () => updateHUD()
+  stateChange: () => { if (engine) updateHUD(); }
 });
 
 // --- GESTION RESPONSIVE & RETINA (HD) ---
