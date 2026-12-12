@@ -1,7 +1,7 @@
 {
   "name": "8 Ball Pool HD — Pro Edition",
   "short_name": "8 Ball Pool",
-  "description": "Clone HD du célèbre jeu 8 Ball Pool avec moteur physique avancé, effets et IA.",
+  "description": "Clone HD du célèbre jeu 8 Ball Pool avec moteur physique avancé, effets, niveaux et IA.",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "landscape",
@@ -9,7 +9,7 @@
   "theme_color": "#0b132b",
   "icons": [
     {
-      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='110' fill='%230369a1'/><circle cx='256' cy='256' r='170' fill='%23111827'/><circle cx='256' cy='256' r='78' fill='%23ffffff'/><text x='256' y='288' font-family='Arial' font-size='110' font-weight='bold' text-anchor='middle' fill='%23111827'>8</text></svg>",
+      "src": "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'><rect width='512' height='512' rx='110' fill='%2315803d'/><circle cx='256' cy='256' r='170' fill='%23111827'/><circle cx='256' cy='256' r='78' fill='%23ffffff'/><text x='256' y='288' font-family='Arial' font-size='110' font-weight='bold' text-anchor='middle' fill='%23111827'>8</text></svg>",
       "sizes": "512x512",
       "type": "image/svg+xml",
       "purpose": "any maskable"
