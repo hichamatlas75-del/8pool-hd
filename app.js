@@ -616,6 +616,7 @@ function triggerSmoothStrike(angle, power, sx, sy, gameId = engine.gameId) {
 
 canvas.addEventListener('pointerdown', (e) => {
   if (isUserPaused || isBackgroundPaused || strikeAnim || (engine.vsAI && engine.currentPlayer === 2)) return;
+  e.preventDefault();
   const pos = getCanvasCoords(e.clientX, e.clientY);
 
   if (engine.state === 'BALL_IN_HAND') {
@@ -655,6 +656,7 @@ window.addEventListener('pointerup', () => { isAimingCanvas = false; });
 window.addEventListener('pointercancel', () => {
   isAimingCanvas = false;
   isDraggingPower = false;
+  activePowerPointerId = null;
   draggingSpin = false;
   updatePowerUI(0);
 });
@@ -698,32 +700,46 @@ function updatePowerUI(p) {
   powerPct.textContent = `${Math.round(shotPower * 100)}%`;
 }
 
+let activePowerPointerId = null;
+
+function releasePowerShot() {
+  if (!isDraggingPower) return;
+  isDraggingPower = false;
+  activePowerPointerId = null;
+  if (shotPower > 0.06 && engine.state === 'AIMING' && !isUserPaused && !isBackgroundPaused) {
+    triggerSmoothStrike(aimAngle, shotPower, spin.x, spin.y);
+    resetSpin();
+  }
+  updatePowerUI(0);
+}
+
 powerTrack.addEventListener('pointerdown', (e) => {
   if (isUserPaused || isBackgroundPaused || strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
+  e.preventDefault();
   isDraggingPower = true;
+  activePowerPointerId = e.pointerId;
   if (powerTrack.setPointerCapture) {
     try { powerTrack.setPointerCapture(e.pointerId); } catch (_) {}
   }
   updatePowerUI(getPowerRatioFromEvent(e));
 });
 
-powerTrack.addEventListener('pointermove', (e) => {
+window.addEventListener('pointermove', (e) => {
   if (!isDraggingPower) return;
+  if (activePowerPointerId !== null && e.pointerId !== activePowerPointerId) return;
+  e.preventDefault();
   updatePowerUI(getPowerRatioFromEvent(e));
-});
+}, { passive: false });
 
-powerTrack.addEventListener('pointerup', () => {
+window.addEventListener('pointerup', (e) => {
   if (!isDraggingPower) return;
-  isDraggingPower = false;
-  if (shotPower > 0.06) {
-    triggerSmoothStrike(aimAngle, shotPower, spin.x, spin.y);
-    resetSpin();
-  }
-  updatePowerUI(0);
+  if (activePowerPointerId !== null && e.pointerId !== activePowerPointerId) return;
+  releasePowerShot();
 });
 
 powerTrack.addEventListener('pointercancel', () => {
   isDraggingPower = false;
+  activePowerPointerId = null;
   updatePowerUI(0);
 });
 
@@ -753,6 +769,7 @@ function resetSpin() {
 
 spinPad.addEventListener('pointerdown', (e) => {
   if (isUserPaused || isBackgroundPaused || strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
+  e.preventDefault();
   draggingSpin = true;
   setSpinFromEvent(e);
 });
