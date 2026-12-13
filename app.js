@@ -30,7 +30,9 @@ class PlayerProfile {
     const validInt = (val, min, fallback) =>
       (typeof val === 'number' && Number.isFinite(val) && val >= min) ? Math.floor(val) : fallback;
 
+    const base = parsed ? { ...parsed } : {};
     this.data = {
+      ...base,
       level: validInt(parsed?.level, 1, defaults.level),
       xp:    validInt(parsed?.xp,    0, defaults.xp),
       coins: validInt(parsed?.coins, 0, defaults.coins),
@@ -128,12 +130,13 @@ class RewardManager {
   }
 }
 
-// --- 2. MOTEUR AUDIO RÉALISTE (Bruit filtré + Résonances harmoniques) ---
+// --- 2. MOTEUR AUDIO ACOUSTIQUE NATUREL (Résine phénolique, cuir, bandes, poches) ---
 class PoolAudio {
   constructor() {
     this.enabled = true;
     this.ctx = null;
     this.noiseBuffer = null;
+    this.masterComp = null;
   }
 
   _init() {
@@ -141,110 +144,156 @@ class PoolAudio {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (AudioCtx) {
         this.ctx = new AudioCtx();
-        const len = this.ctx.sampleRate * 0.2;
+        // Compresseur doux pour éviter toute saturation lors de la casse
+        this.masterComp = this.ctx.createDynamicsCompressor();
+        this.masterComp.threshold.setValueAtTime(-12, this.ctx.currentTime);
+        this.masterComp.ratio.setValueAtTime(4, this.ctx.currentTime);
+        this.masterComp.connect(this.ctx.destination);
+
+        const len = Math.floor(this.ctx.sampleRate * 0.25);
         this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
         const data = this.noiseBuffer.getChannelData(0);
-        for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+        for (let i = 0; i < len; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
+        }
       }
     }
     if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
   }
 
+  _out() {
+    return this.masterComp || this.ctx.destination;
+  }
+
+  // Choc naturel bille contre bille (résine phénolique Aramith : clic sec 2-4kHz + corps résonant)
   playBallHit(intensity = 0.7) {
     if (!this.enabled) return;
     this._init();
-    if (!this.ctx || intensity < 0.04) return;
+    if (!this.ctx || intensity < 0.03) return;
     const now = this.ctx.currentTime;
-    const vol = Math.min(0.75, 0.1 + intensity * 0.65);
+    const clamped = Math.max(0.05, Math.min(1, intensity));
+    const vol = 0.12 + Math.pow(clamped, 1.15) * 0.72;
+    const pitchJitter = 0.96 + Math.random() * 0.08;
 
+    // 1. Transitoire d'impact (clic dur très court ~8ms)
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuffer;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(2600 + Math.random() * 500, now);
-    filter.Q.setValueAtTime(3.2, now);
+    const bp = this.ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime((2900 + clamped * 1100) * pitchJitter, now);
+    bp.Q.setValueAtTime(2.6, now);
 
     const nGain = this.ctx.createGain();
-    nGain.gain.setValueAtTime(vol, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.022);
+    nGain.gain.setValueAtTime(vol * 0.95, now);
+    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.014);
 
-    src.connect(filter);
-    filter.connect(nGain);
-    nGain.connect(this.ctx.destination);
+    src.connect(bp);
+    bp.connect(nGain);
+    nGain.connect(this._out());
     src.start(now);
-    src.stop(now + 0.025);
+    src.stop(now + 0.018);
 
-    const osc = this.ctx.createOscillator();
-    const oGain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(1750 + Math.random() * 220, now);
-    osc.frequency.exponentialRampToValueAtTime(620, now + 0.03);
-    oGain.gain.setValueAtTime(vol * 0.55, now);
-    oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.032);
-    osc.connect(oGain);
-    oGain.connect(this.ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.035);
+    // 2. Deux partiels résonants de la résine (claquement cristallin sans son "bip")
+    const freqs = [2150 * pitchJitter, 3480 * pitchJitter];
+    freqs.forEach((f, idx) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(f, now);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.72, now + 0.018);
+      g.gain.setValueAtTime(vol * (idx === 0 ? 0.42 : 0.22), now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + (idx === 0 ? 0.022 : 0.014));
+      osc.connect(g);
+      g.connect(this._out());
+      osc.start(now);
+      osc.stop(now + 0.025);
+    });
   }
 
+  // Frappe naturelle du procédé en cuir sur la bille blanche (mat, boisé + léger frottement craie)
   playCueStrike(intensity = 0.7) {
     if (!this.enabled) return;
     this._init();
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
-    const vol = Math.min(0.65, 0.15 + intensity * 0.5);
+    const clamped = Math.max(0.08, Math.min(1, intensity));
+    const vol = 0.18 + clamped * 0.58;
 
+    // Corps mat du procédé cuir
     const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
+    const g = this.ctx.createGain();
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(320 + intensity * 140, now);
-    osc.frequency.exponentialRampToValueAtTime(85, now + 0.055);
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
-    osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    osc.frequency.setValueAtTime(260 + clamped * 160, now);
+    osc.frequency.exponentialRampToValueAtTime(72, now + 0.048);
+    g.gain.setValueAtTime(vol * 0.85, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
+    osc.connect(g);
+    g.connect(this._out());
     osc.start(now);
-    osc.stop(now + 0.065);
+    osc.stop(now + 0.06);
+
+    // Léger transitoire craie/cuir
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const lp = this.ctx.createBiquadFilter();
+    lp.type = 'bandpass';
+    lp.frequency.setValueAtTime(1400 + clamped * 800, now);
+    lp.Q.setValueAtTime(1.8, now);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(vol * 0.45, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
+    src.connect(lp);
+    lp.connect(ng);
+    ng.connect(this._out());
+    src.start(now);
+    src.stop(now + 0.022);
   }
 
+  // Rebond sourd sur bande en caoutchouc + drap
   playRailHit(intensity = 0.6) {
     if (!this.enabled) return;
     this._init();
-    if (!this.ctx || intensity < 0.05) return;
+    if (!this.ctx || intensity < 0.04) return;
     const now = this.ctx.currentTime;
-    const vol = Math.min(0.5, 0.06 + intensity * 0.42);
+    const clamped = Math.max(0.05, Math.min(1, intensity));
+    const vol = 0.08 + clamped * 0.46;
 
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(145, now);
-    osc.frequency.exponentialRampToValueAtTime(52, now + 0.075);
+    osc.frequency.setValueAtTime(132 + clamped * 28, now);
+    osc.frequency.exponentialRampToValueAtTime(48, now + 0.075);
     gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this._out());
     osc.start(now);
-    osc.stop(now + 0.085);
+    osc.stop(now + 0.09);
   }
 
+  // Chute naturelle dans la poche (rebond cuir + descente dans le rail)
   playPocket() {
     if (!this.enabled) return;
     this._init();
     if (!this.ctx) return;
     const now = this.ctx.currentTime;
 
-    [0, 0.075].forEach((delay, idx) => {
+    [
+      { delay: 0,    f0: 175, f1: 58, v: 0.45, dur: 0.095 },
+      { delay: 0.08, f0: 125, f1: 48, v: 0.28, dur: 0.11  },
+      { delay: 0.16, f0: 95,  f1: 42, v: 0.14, dur: 0.1   }
+    ].forEach((s) => {
       const osc = this.ctx.createOscillator();
       const gain = this.ctx.createGain();
       osc.type = 'sine';
-      osc.frequency.setValueAtTime(idx === 0 ? 190 : 125, now + delay);
-      osc.frequency.exponentialRampToValueAtTime(58, now + delay + 0.11);
-      gain.gain.setValueAtTime(idx === 0 ? 0.42 : 0.25, now + delay);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.12);
+      osc.frequency.setValueAtTime(s.f0, now + s.delay);
+      osc.frequency.exponentialRampToValueAtTime(s.f1, now + s.delay + s.dur);
+      gain.gain.setValueAtTime(s.v, now + s.delay);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + s.delay + s.dur + 0.01);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
-      osc.start(now + delay);
-      osc.stop(now + delay + 0.13);
+      gain.connect(this._out());
+      osc.start(now + s.delay);
+      osc.stop(now + s.delay + s.dur + 0.015);
     });
   }
 
@@ -258,10 +307,10 @@ class PoolAudio {
       const gain = this.ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, now + i * 0.07);
-      gain.gain.setValueAtTime(0.18, now + i * 0.07);
+      gain.gain.setValueAtTime(0.16, now + i * 0.07);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.07 + 0.28);
       osc.connect(gain);
-      gain.connect(this.ctx.destination);
+      gain.connect(this._out());
       osc.start(now + i * 0.07);
       osc.stop(now + i * 0.07 + 0.3);
     });
@@ -390,6 +439,19 @@ let lastShotPower = 0;
 const SHOT_CLOCK_MAX = 30;
 let shotClock = SHOT_CLOCK_MAX;
 let lastClockBeepSec = 6;
+const p1TimerEl = document.getElementById('p1-timer');
+const p2TimerEl = document.getElementById('p2-timer');
+const DISMISSIBLE_MODAL_IDS = ['profile-modal', 'tables-modal', 'spin-modal', 'missions-modal', 'shop-modal'];
+const ALL_MODAL_IDS = [...DISMISSIBLE_MODAL_IDS, 'gameover-modal'];
+const modalElements = ALL_MODAL_IDS.map((id) => document.getElementById(id)).filter(Boolean);
+
+function isAnyModalOpen() {
+  for (const el of modalElements) {
+    if (!el.classList.contains('hidden')) return true;
+  }
+  return false;
+}
+
 let isDraggingCueBall = false;
 let cueBallDragValid = true;
 
@@ -398,6 +460,33 @@ function vibrate(pattern) {
     if (navigator && typeof navigator.vibrate === 'function') navigator.vibrate(pattern);
   } catch (_) {}
 }
+
+// --- MAINTIEN DE L'ÉCRAN ALLUMÉ (Screen Wake Lock API) ---
+let wakeLockSentinel = null;
+
+async function requestWakeLock() {
+  try {
+    if (!('wakeLock' in navigator) || document.hidden || isUserPaused) return;
+    if (wakeLockSentinel) return;
+    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel.addEventListener('release', () => {
+      wakeLockSentinel = null;
+    });
+  } catch (_) {
+    wakeLockSentinel = null;
+  }
+}
+
+function releaseWakeLock() {
+  if (wakeLockSentinel) {
+    wakeLockSentinel.release().catch(() => {});
+    wakeLockSentinel = null;
+  }
+}
+
+window.addEventListener('pointerdown', () => {
+  requestWakeLock();
+}, { passive: true });
 let isDraggingPower = false;
 let powerUiReady = false;
 let isAimingCanvas = false;
@@ -492,29 +581,34 @@ engine = new PoolEngine({
     if (!res.awarded) return;
     let extraText = '';
     if (meta && !meta.luckyShot.active) {
-      profile.data.gamesPlayed = (profile.data.gamesPlayed || 0) + 1;
-      if (winner === 1) {
-        const prevUnlocked = new Set(profile.getUnlockedCues().map((c) => c.id));
-        const prize = meta.activeTable ? meta.activeTable.prize : 0;
-        const pts = meta.activeTable ? meta.activeTable.pointsWin : 20;
-        profile.data.coins += prize;
-        profile.data.rankPoints = (profile.data.rankPoints || 0) + pts;
-        profile.data.winStreak = (profile.data.winStreak || 0) + 1;
-        meta.recordMissionProgress(profile, 'wins', 1);
-        const newlyUnlocked = profile.getUnlockedCues().filter((c) => !prevUnlocked.has(c.id));
-        if (newlyUnlocked.length > 0) {
-          const bestNew = newlyUnlocked[newlyUnlocked.length - 1];
-          profile.data.selectedCue = bestNew.id;
-          showToast(`🎱 Nouvelle canne débloquée : ${bestNew.name} !`);
-          extraText = ` • Pot +${prize} 🪙 • +${pts} pts • 🎱 ${bestNew.name} !`;
+      const wasPaidStake = Boolean(meta.activeStakePaid);
+      meta.activeStakePaid = false;
+      if (engine.vsAI) {
+        profile.data.gamesPlayed = (profile.data.gamesPlayed || 0) + 1;
+        if (winner === 1) {
+          const prevUnlocked = new Set(profile.getUnlockedCues().map((c) => c.id));
+          const prize = (wasPaidStake && meta.activeTable) ? meta.activeTable.prize : 0;
+          const pts = meta.activeTable ? meta.activeTable.pointsWin : 20;
+          if (prize > 0) profile.data.coins += prize;
+          profile.data.rankPoints = (profile.data.rankPoints || 0) + pts;
+          profile.data.winStreak = (profile.data.winStreak || 0) + 1;
+          meta.recordMissionProgress(profile, 'wins', 1);
+          const newlyUnlocked = profile.getUnlockedCues().filter((c) => !prevUnlocked.has(c.id));
+          const potPart = prize > 0 ? ` • Pot +${prize} 🪙` : '';
+          if (newlyUnlocked.length > 0) {
+            const bestNew = newlyUnlocked[newlyUnlocked.length - 1];
+            profile.data.selectedCue = bestNew.id;
+            showToast(`🎱 Nouvelle canne débloquée : ${bestNew.name} !`);
+            extraText = `${potPart} • +${pts} pts • 🎱 ${bestNew.name} !`;
+          } else {
+            extraText = `${potPart} • +${pts} pts`;
+          }
+          profile.save();
         } else {
-          extraText = ` • Pot +${prize} 🪙 • +${pts} pts`;
+          profile.data.rankPoints = Math.max(0, (profile.data.rankPoints || 0) - 10);
+          profile.data.winStreak = 0;
+          profile.save();
         }
-        profile.save();
-      } else {
-        profile.data.rankPoints = Math.max(0, (profile.data.rankPoints || 0) - 10);
-        profile.data.winStreak = 0;
-        profile.save();
       }
     }
     if (winner === 1) {
@@ -641,15 +735,28 @@ function buildTableCache() {
   c.arc(PAD + 730, PAD + TABLE_H / 2, 4, 0, Math.PI * 2);
   c.fill();
 
+  // Léger vignettage de lumière zénithale sur le tapis (effet salle de billard pro)
+  const spotGrad = c.createRadialGradient(CANVAS_W / 2, CANVAS_H / 2, 120, CANVAS_W / 2, CANVAS_H / 2, 580);
+  spotGrad.addColorStop(0, 'rgba(255, 255, 255, 0.06)');
+  spotGrad.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
+  c.fillStyle = spotGrad;
+  c.fillRect(PAD, PAD, TABLE_W, TABLE_H);
+
   for (const p of engine.pockets) {
+    // Cerclage métallique bronze/or discret autour des poches
+    const rimGrad = c.createLinearGradient(p.x - p.r, p.y - p.r, p.x + p.r, p.y + p.r);
+    rimGrad.addColorStop(0, '#d4af37');
+    rimGrad.addColorStop(0.5, '#785a28');
+    rimGrad.addColorStop(1, '#1e293b');
     c.beginPath();
-    c.arc(p.x, p.y, p.r + 4, 0, Math.PI * 2);
-    c.fillStyle = '#1e293b';
+    c.arc(p.x, p.y, p.r + 5, 0, Math.PI * 2);
+    c.fillStyle = rimGrad;
     c.fill();
 
-    const pGrad = c.createRadialGradient(p.x, p.y, 4, p.x, p.y, p.r);
+    const pGrad = c.createRadialGradient(p.x, p.y, 3, p.x, p.y, p.r);
     pGrad.addColorStop(0, '#000000');
-    pGrad.addColorStop(1, '#0f172a');
+    pGrad.addColorStop(0.75, '#050811');
+    pGrad.addColorStop(1, '#111827');
     c.beginPath();
     c.arc(p.x, p.y, p.r, 0, Math.PI * 2);
     c.fillStyle = pGrad;
@@ -1028,12 +1135,14 @@ function setUserPaused(paused) {
     draggingSpin = false;
     fineAimDir = 0;
     updatePowerUI(0);
+    releaseWakeLock();
     if (audio.ctx && audio.ctx.state === 'running') {
       audio.ctx.suspend().catch(() => {});
     }
     showToast('Jeu en pause');
   } else if (!isBackgroundPaused) {
     engine.setPaused(false);
+    requestWakeLock();
     if (audio.enabled && audio.ctx && audio.ctx.state === 'suspended') {
       audio.ctx.resume().catch(() => {});
     }
@@ -1075,10 +1184,33 @@ if (btnFullscreen) {
 document.addEventListener('fullscreenchange', () => setTimeout(resizeCanvas, 80));
 document.addEventListener('webkitfullscreenchange', () => setTimeout(resizeCanvas, 80));
 
+function prepareArenaStakeForRematch(chargeStake) {
+  if (!meta) return;
+  meta.luckyShot.active = false;
+  if (!engine.vsAI || !meta.activeTable || !chargeStake) {
+    meta.activeStakePaid = false;
+    return;
+  }
+  const fee = meta.activeTable.entryFee || 0;
+  if (fee > 0 && profile.data.coins >= fee) {
+    profile.data.coins -= fee;
+    profile.save();
+    meta.activeStakePaid = true;
+    showToast(`🏆 ${meta.activeTable.name} • Mise -${fee} 🪙`);
+  } else {
+    meta.activeStakePaid = false;
+    if (fee > 0) showToast('Mode entraînement (pièces insuffisantes pour la mise)');
+  }
+}
+
 document.getElementById('btn-mode').addEventListener('click', (e) => {
   engine.vsAI = !engine.vsAI;
   e.target.textContent = engine.vsAI ? 'VS IA' : '2 JOUEURS';
   document.getElementById('p2-name').textContent = engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2';
+  if (meta) {
+    meta.activeStakePaid = false;
+    meta.luckyShot.active = false;
+  }
   aiPlan = null;
   strikeAnim = null;
   if (isUserPaused) setUserPaused(false);
@@ -1086,6 +1218,8 @@ document.getElementById('btn-mode').addEventListener('click', (e) => {
 });
 
 document.getElementById('btn-restart').addEventListener('click', () => {
+  const wasGameOver = engine.state === 'GAME_OVER';
+  prepareArenaStakeForRematch(wasGameOver);
   aiPlan = null;
   strikeAnim = null;
   if (isUserPaused) setUserPaused(false);
@@ -1095,6 +1229,7 @@ document.getElementById('btn-restart').addEventListener('click', () => {
 document.getElementById('btn-play-again').addEventListener('click', () => {
   document.getElementById('gameover-modal').classList.add('hidden');
   document.getElementById('gameover-modal').classList.remove('flex');
+  prepareArenaStakeForRematch(true);
   aiPlan = null;
   strikeAnim = null;
   if (isUserPaused) setUserPaused(false);
@@ -1405,6 +1540,7 @@ function stopLoop() {
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     isBackgroundPaused = true;
+    releaseWakeLock();
     stopLoop();
     engine.setPaused(true);
     isAimingCanvas = false;
@@ -1419,6 +1555,7 @@ document.addEventListener('visibilitychange', () => {
     isBackgroundPaused = false;
     if (!isUserPaused) {
       engine.setPaused(false);
+      requestWakeLock();
       if (audio.enabled && audio.ctx && audio.ctx.state === 'suspended') {
         audio.ctx.resume().catch(() => {});
       }
@@ -1474,8 +1611,12 @@ function loop(now) {
     }
   }
 
-  // Shot Clock 30s (uniquement hors Lucky Shot, hors IA, en phase AIMING/BALL_IN_HAND)
-  const isHumanTurn = (engine.state === 'AIMING' || engine.state === 'BALL_IN_HAND') && !strikeAnim && !(engine.vsAI && engine.currentPlayer === 2) && !(meta && meta.luckyShot.active);
+  // Shot Clock 30s (en pause si modale ouverte, hors Lucky Shot, hors IA, en phase AIMING/BALL_IN_HAND)
+  const isHumanTurn = (engine.state === 'AIMING' || engine.state === 'BALL_IN_HAND')
+    && !strikeAnim
+    && !(engine.vsAI && engine.currentPlayer === 2)
+    && !(meta && meta.luckyShot.active)
+    && !isAnyModalOpen();
   if (isHumanTurn) {
     shotClock = Math.max(0, shotClock - dt);
     const secLeft = Math.ceil(shotClock);
@@ -1484,25 +1625,27 @@ function loop(now) {
       audio.playChime([880]);
     }
     const pct = Math.max(0, (shotClock / SHOT_CLOCK_MAX) * 100);
-    const t1 = document.getElementById('p1-timer');
-    const t2 = document.getElementById('p2-timer');
-    if (t1) {
-      t1.style.width = engine.currentPlayer === 1 ? `${pct}%` : '0%';
-      t1.classList.toggle('danger', engine.currentPlayer === 1 && shotClock <= 5);
+    if (p1TimerEl) {
+      p1TimerEl.style.width = engine.currentPlayer === 1 ? `${pct}%` : '0%';
+      p1TimerEl.classList.toggle('danger', engine.currentPlayer === 1 && shotClock <= 5);
     }
-    if (t2) {
-      t2.style.width = engine.currentPlayer === 2 ? `${pct}%` : '0%';
-      t2.classList.toggle('danger', engine.currentPlayer === 2 && shotClock <= 5);
+    if (p2TimerEl) {
+      p2TimerEl.style.width = engine.currentPlayer === 2 ? `${pct}%` : '0%';
+      p2TimerEl.classList.toggle('danger', engine.currentPlayer === 2 && shotClock <= 5);
     }
     if (shotClock <= 0 && typeof engine.forceTimeoutFoul === 'function') {
       shotClock = SHOT_CLOCK_MAX;
       engine.forceTimeoutFoul();
     }
-  } else {
-    const t1 = document.getElementById('p1-timer');
-    const t2 = document.getElementById('p2-timer');
-    if (t1) t1.style.width = engine.currentPlayer === 1 ? '100%' : '0%';
-    if (t2) t2.style.width = engine.currentPlayer === 2 ? '100%' : '0%';
+  } else if (!isAnyModalOpen()) {
+    if (p1TimerEl) {
+      p1TimerEl.style.width = engine.currentPlayer === 1 ? '100%' : '0%';
+      p1TimerEl.classList.remove('danger');
+    }
+    if (p2TimerEl) {
+      p2TimerEl.style.width = engine.currentPlayer === 2 ? '100%' : '0%';
+      p2TimerEl.classList.remove('danger');
+    }
   }
 
   engine.update(dt);
@@ -1562,6 +1705,26 @@ if (meta) {
     el.classList.toggle('hidden', !open);
     el.classList.toggle('flex', open);
   }
+
+  for (const modalId of DISMISSIBLE_MODAL_IDS) {
+    const modalEl = document.getElementById(modalId);
+    if (!modalEl) continue;
+    modalEl.addEventListener('click', (e) => {
+      if (e.target !== modalEl) return;
+      if (modalId === 'spin-modal' && meta.spinState.spinning) return;
+      toggleModal(modalId, false);
+    });
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    for (const modalId of DISMISSIBLE_MODAL_IDS) {
+      const modalEl = document.getElementById(modalId);
+      if (!modalEl || modalEl.classList.contains('hidden')) continue;
+      if (modalId === 'spin-modal' && meta.spinState.spinning) continue;
+      toggleModal(modalId, false);
+    }
+  });
 
   // A. PROFIL & POINTS
   function openProfileModal() {
@@ -1694,19 +1857,23 @@ if (meta) {
         profile.data.coins -= t.entryFee;
         profile.save();
         meta.activeTable = t;
+        meta.activeStakePaid = true;
         meta.luckyShot.active = false;
         gameStyle = t.ruleMode;
         engine.ruleMode = t.ruleMode;
         engine.aiDifficulty = t.aiDifficulty;
         engine.vsAI = true;
+        document.getElementById('btn-mode').textContent = 'VS IA';
         document.getElementById('btn-style').textContent = gameStyle === 'uk' ? 'Rouge/Jaune' : 'US 8-Ball';
         document.getElementById('btn-diff').textContent = `IA: ${DIFF_LABELS[t.aiDifficulty]}`;
         document.getElementById('p2-name').textContent = `IA ${DIFF_LABELS[t.aiDifficulty]}`;
         buildTableCache();
         aiPlan = null;
         strikeAnim = null;
+        if (isUserPaused) setUserPaused(false);
         engine.resetGame();
         toggleModal('tables-modal', false);
+        showVsIntro();
         showToast(`🏆 Table ${t.name} • Pot ${t.prize} 🪙 !`);
       });
       item.appendChild(btn);
@@ -1792,7 +1959,10 @@ if (meta) {
     const overlay = document.getElementById('vs-overlay');
     if (!overlay) return;
     const t = meta.activeTable || POOL_TABLES[0];
-    document.getElementById('vs-arena-name').textContent = `🏆 ${t.name} • Pot ${t.prize} 🪙`;
+    const modeLabel = !engine.vsAI
+      ? 'Match 2 Joueurs'
+      : (meta.activeStakePaid ? `Pot ${t.prize} 🪙` : 'Entraînement');
+    document.getElementById('vs-arena-name').textContent = `🏆 ${t.name} • ${modeLabel}`;
     document.getElementById('vs-p1-name').textContent = profile.data.username || 'Joueur 1';
     document.getElementById('vs-p2-name').textContent = engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2';
     overlay.classList.remove('hidden');

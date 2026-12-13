@@ -157,7 +157,7 @@ button {
 .text-emerald-400 { color: #34d399; }
 
 /* --- 5. Couleurs de fond & Dégradés --- */
-.bg-\[\#090f1d\] { background-color: #090f1d; }
+.bg-\[\#090f1d\] { background: radial-gradient(circle at 50% 35%, #111c33 0%, #070b14 100%); }
 .bg-black\/75 { background-color: rgba(0, 0, 0, 0.75); }
 .bg-slate-400\/40 { background-color: rgba(148, 163, 184, 0.4); }
 .bg-slate-700 { background-color: #334155; }

@@ -21,7 +21,7 @@ const POOL_TABLES = [
     pointsWin: 20,
     aiDifficulty: 'easy',
     ruleMode: 'uk',
-    theme: { rail: '#064e3b', felt: ['#16a34a', '#15803d', '#14532d'], wood: ['#4a2511', '#6b3416', '#3b1c0b'] }
+    theme: { rail: '#063d2d', felt: ['#14874b', '#0f6b3a', '#094324'], wood: ['#3d1e0d', '#633015', '#291206'] }
   },
   {
     id: 'london',
@@ -32,7 +32,7 @@ const POOL_TABLES = [
     pointsWin: 35,
     aiDifficulty: 'pro',
     ruleMode: 'uk',
-    theme: { rail: '#0c4a6e', felt: ['#0284c7', '#0369a1', '#0c4a6e'], wood: ['#451a03', '#78350f', '#290f02'] }
+    theme: { rail: '#083352', felt: ['#0c7bb3', '#095c8a', '#063b5c'], wood: ['#3b1606', '#6b2c0e', '#240c02'] }
   },
   {
     id: 'tokyo',
@@ -107,6 +107,7 @@ const SHOP_FELTS = [
 class MetaManager {
   constructor() {
     this.activeTable = POOL_TABLES[0];
+    this.activeStakePaid = false;
     this.luckyShot = {
       active: false,
       shotTaken: false,
@@ -130,9 +131,12 @@ class MetaManager {
     if (typeof d.lastSpinAt !== 'number' || !Number.isFinite(d.lastSpinAt)) d.lastSpinAt = 0;
     if (typeof d.lastLuckyShotAt !== 'number' || !Number.isFinite(d.lastLuckyShotAt)) d.lastLuckyShotAt = 0;
     if (typeof d.freeLuckyShots !== 'number' || !Number.isFinite(d.freeLuckyShots)) d.freeLuckyShots = 1;
-    if (!Array.isArray(d.ownedFelts)) d.ownedFelts = ['default'];
-    if (typeof d.selectedFelt !== 'string') d.selectedFelt = 'default';
+    if (!Array.isArray(d.ownedFelts) || !d.ownedFelts.includes('default')) {
+      d.ownedFelts = Array.isArray(d.ownedFelts) ? ['default', ...d.ownedFelts] : ['default'];
+    }
+    if (typeof d.selectedFelt !== 'string' || !d.ownedFelts.includes(d.selectedFelt)) d.selectedFelt = 'default';
     if (!Array.isArray(d.ownedCues)) d.ownedCues = [];
+    if (d.selectedCue !== undefined && typeof d.selectedCue !== 'string') delete d.selectedCue;
     this.ensureDailyMissions(profile, false);
     profile.save();
   }

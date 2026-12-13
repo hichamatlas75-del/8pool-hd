@@ -483,6 +483,25 @@ class PoolEngine {
     const velAlongNormal = rvx * nx + rvy * ny;
     if (velAlongNormal > 0) return;
 
+    let cueBall = null;
+    let cueDirX = 0;
+    let cueDirY = 0;
+    if (a.num === 0 && Math.abs(a.spinY) > 0.05) {
+      const sp = Math.hypot(a.vx, a.vy);
+      if (sp > 0.001) {
+        cueBall = a;
+        cueDirX = a.vx / sp;
+        cueDirY = a.vy / sp;
+      }
+    } else if (b.num === 0 && Math.abs(b.spinY) > 0.05) {
+      const sp = Math.hypot(b.vx, b.vy);
+      if (sp > 0.001) {
+        cueBall = b;
+        cueDirX = b.vx / sp;
+        cueDirY = b.vy / sp;
+      }
+    }
+
     const e = POOL_CONFIG.RESTITUTION_BALL;
     const j = -(1 + e) * velAlongNormal / 2;
 
@@ -493,14 +512,10 @@ class PoolEngine {
     b.vx += ix;
     b.vy += iy;
 
-    if (a.num === 0 && Math.abs(a.spinY) > 0.05) {
-      a.vx -= nx * a.spinY * 0.65;
-      a.vy -= ny * a.spinY * 0.65;
-      a.spinY *= 0.2;
-    } else if (b.num === 0 && Math.abs(b.spinY) > 0.05) {
-      b.vx += nx * b.spinY * 0.65;
-      b.vy += ny * b.spinY * 0.65;
-      b.spinY *= 0.2;
+    if (cueBall) {
+      cueBall.vx -= cueDirX * cueBall.spinY * 0.65;
+      cueBall.vy -= cueDirY * cueBall.spinY * 0.65;
+      cueBall.spinY *= 0.2;
     }
 
     this._emit('ballHit', {
@@ -514,6 +529,9 @@ class PoolEngine {
     const { PAD, TABLE_W, TABLE_H, BALL_R } = POOL_CONFIG;
     if (x < PAD + BALL_R + 2 || x > PAD + TABLE_W - BALL_R - 2) return false;
     if (y < PAD + BALL_R + 2 || y > PAD + TABLE_H - BALL_R - 2) return false;
+    for (const p of this.pockets) {
+      if (Math.hypot(x - p.x, y - p.y) < p.r + BALL_R * 0.5) return false;
+    }
     for (const b of this.balls) {
       if (b.num === excludeNum || b.potted) continue;
       if (Math.hypot(b.x - x, b.y - y) < BALL_R * 2 + 2) return false;
