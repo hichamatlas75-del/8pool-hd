@@ -133,6 +133,7 @@ class PoolEngine {
     this.accumulator = 0;
 
     this.turnId = 0;
+    this.turnStartRemaining = null;
     this.turnPotted = [];
     this.firstHitBall = null;
     this.railHitCount = 0;
@@ -230,6 +231,8 @@ class PoolEngine {
     this.cueBall.spinY = spinY * speed * 0.24;
 
     this.turnId++;
+    const activeGroup = this.groups[this.currentPlayer];
+    this.turnStartRemaining = activeGroup !== null ? this.getRemainingCount(activeGroup) : null;
     this.turnPotted = [];
     this.firstHitBall = null;
     this.railHitCount = 0;
@@ -573,6 +576,11 @@ class PoolEngine {
     const eightPotted = this.turnPotted.includes(8);
     const myGroup = this.groups[p];
     const wasBreak = this.isBreakShot;
+    const remainingBeforeShot = myGroup === null
+      ? null
+      : (this.turnStartRemaining !== null
+          ? this.turnStartRemaining
+          : this.getRemainingCount(myGroup) + this.turnPotted.filter(n => this.getBallGroup(n) === myGroup).length);
 
     // Détection des fautes (règlement WPA_8BALL centralisé dans POOL_RULES)
     let foul = false;
@@ -585,7 +593,7 @@ class PoolEngine {
       foul = true;
       foulReason = 'Faute : aucune bille touchée !';
     } else if (myGroup !== null) {
-      const targetGroup = this.getRemainingCount(myGroup) === 0 ? 'eight' : myGroup;
+      const targetGroup = remainingBeforeShot === 0 ? 'eight' : myGroup;
       if (this.getBallGroup(this.firstHitBall) !== targetGroup) {
         foul = true;
         foulReason = 'Faute : mauvaise bille touchée !';
@@ -650,7 +658,7 @@ class PoolEngine {
       }
 
       // Scénarios 3 & 4 : bille 8 en jeu normal
-      const canShootEight = myGroup !== null && this.getRemainingCount(myGroup) === 0;
+      const canShootEight = myGroup !== null && remainingBeforeShot === 0;
       if (foul || cuePotted || !canShootEight) {
         this.winner = opp;
         this.winReason = cuePotted
