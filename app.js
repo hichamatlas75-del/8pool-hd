@@ -136,226 +136,380 @@ class RewardManager {
   }
 }
 
-// --- 2. MOTEUR AUDIO ACOUSTIQUE NATUREL (Résine phénolique, cuir, bandes, poches) ---
+// --- 2. MOTEUR AUDIO PREMIUM (spatialisation stéréo, réverbération de salle, roulement continu) ---
 class PoolAudio {
   constructor() {
-    this.enabled = true;
+    this._enabled = true;
     this.ctx = null;
     this.noiseBuffer = null;
+    this.loopNoise = null;
+    this.master = null;
     this.masterComp = null;
+    this.reverb = null;
+    this.reverbIn = null;
+    this.rolling = null;
+    this._recent = {};
+  }
+
+  get enabled() { return this._enabled; }
+  set enabled(v) {
+    this._enabled = Boolean(v);
+    if (this.master && this.ctx) {
+      this.master.gain.setTargetAtTime(this._enabled ? 1 : 0, this.ctx.currentTime, 0.02);
+    }
+    if (!this._enabled) this.setRolling(0);
   }
 
   _init() {
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtx) {
-        this.ctx = new AudioCtx();
-        // Compresseur doux pour éviter toute saturation lors de la casse
-        this.masterComp = this.ctx.createDynamicsCompressor();
-        this.masterComp.threshold.setValueAtTime(-12, this.ctx.currentTime);
-        this.masterComp.ratio.setValueAtTime(4, this.ctx.currentTime);
-        this.masterComp.connect(this.ctx.destination);
+      if (!AudioCtx) return;
+      this.ctx = new AudioCtx();
+      const c = this.ctx;
+      // Compresseur doux pour éviter toute saturation lors de la casse
+      this.masterComp = c.createDynamicsCompressor();
+      this.masterComp.threshold.setValueAtTime(-14, c.currentTime);
+      this.masterComp.knee.setValueAtTime(10, c.currentTime);
+      this.masterComp.ratio.setValueAtTime(4, c.currentTime);
+      this.masterComp.connect(c.destination);
+      this.master = c.createGain();
+      this.master.gain.value = this._enabled ? 1 : 0;
+      this.master.connect(this.masterComp);
 
-        const len = Math.floor(this.ctx.sampleRate * 0.25);
-        this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-        const data = this.noiseBuffer.getChannelData(0);
-        for (let i = 0; i < len; i++) {
-          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
-        }
+      // Réverbération courte de « salle de billard » (réponse impulsionnelle générée, aucun fichier)
+      const irLen = Math.floor(c.sampleRate * 1.1);
+      const ir = c.createBuffer(2, irLen, c.sampleRate);
+      for (let ch = 0; ch < 2; ch++) {
+        const d = ir.getChannelData(ch);
+        for (let i = 0; i < irLen; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / irLen, 3.2);
+      }
+      this.reverb = c.createConvolver();
+      this.reverb.buffer = ir;
+      this.reverbIn = c.createGain();
+      this.reverbIn.gain.value = 0.55;
+      this.reverbIn.connect(this.reverb);
+      this.reverb.connect(this.master);
+
+      const len = Math.floor(c.sampleRate * 0.25);
+      this.noiseBuffer = c.createBuffer(1, len, c.sampleRate);
+      const data = this.noiseBuffer.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.35));
+
+      // Bruit continu (bouclé) pour le roulement des billes sur le drap
+      const loopLen = Math.floor(c.sampleRate * 2);
+      this.loopNoise = c.createBuffer(1, loopLen, c.sampleRate);
+      const ld = this.loopNoise.getChannelData(0);
+      let last = 0;
+      for (let i = 0; i < loopLen; i++) {
+        last = last * 0.96 + (Math.random() * 2 - 1) * 0.04; // bruit « brun » feutré
+        ld[i] = last * 6;
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
   }
 
-  _out() {
-    return this.masterComp || this.ctx.destination;
-  }
-
-  // Choc naturel bille contre bille (résine phénolique Aramith : clic sec 2-4kHz + corps résonant)
-  playBallHit(intensity = 0.7) {
-    if (!this.enabled) return;
+  _ready() {
+    if (!this._enabled) return false;
     this._init();
-    if (!this.ctx || intensity < 0.03) return;
-    const now = this.ctx.currentTime;
-    const clamped = Math.max(0.05, Math.min(1, intensity));
-    const vol = 0.12 + Math.pow(clamped, 1.15) * 0.72;
-    const pitchJitter = 0.96 + Math.random() * 0.08;
+    return Boolean(this.ctx);
+  }
 
-    // 1. Transitoire d'impact (clic dur très court ~8ms)
-    const src = this.ctx.createBufferSource();
+  // Évite l'avalanche de sons simultanés (casse) : au plus `max` sons d'un type par fenêtre de 60 ms
+  _throttle(key, max = 8) {
+    const now = this.ctx.currentTime;
+    const arr = (this._recent[key] || []).filter((t) => now - t < 0.06);
+    if (arr.length >= max) { this._recent[key] = arr; return false; }
+    arr.push(now);
+    this._recent[key] = arr;
+    return true;
+  }
+
+  panFromX(x) {
+    if (typeof x !== 'number') return 0;
+    return Math.max(-0.8, Math.min(0.8, (x / POOL_CONFIG.CANVAS_W) * 2 - 1)) * 0.75;
+  }
+
+  // Sortie d'un son : panoramique stéréo + envoi réverbération
+  _out(pan = 0, wet = 0.15) {
+    const c = this.ctx;
+    const g = c.createGain();
+    if (typeof c.createStereoPanner === 'function') {
+      const p = c.createStereoPanner();
+      p.pan.value = pan;
+      g.connect(p);
+      p.connect(this.master);
+    } else {
+      g.connect(this.master);
+    }
+    if (wet > 0 && this.reverbIn) {
+      const send = c.createGain();
+      send.gain.value = wet;
+      g.connect(send);
+      send.connect(this.reverbIn);
+    }
+    return g;
+  }
+
+  _noiseBurst(out, { type = 'bandpass', freq = 2000, q = 1, vol = 0.3, dur = 0.02, at = 0, freqEnd = null }) {
+    const c = this.ctx;
+    const now = c.currentTime + at;
+    const src = c.createBufferSource();
     src.buffer = this.noiseBuffer;
-    const bp = this.ctx.createBiquadFilter();
-    bp.type = 'bandpass';
-    bp.frequency.setValueAtTime((2900 + clamped * 1100) * pitchJitter, now);
-    bp.Q.setValueAtTime(2.6, now);
-
-    const nGain = this.ctx.createGain();
-    nGain.gain.setValueAtTime(vol * 0.95, now);
-    nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.014);
-
-    src.connect(bp);
-    bp.connect(nGain);
-    nGain.connect(this._out());
+    const f = c.createBiquadFilter();
+    f.type = type;
+    f.frequency.setValueAtTime(freq, now);
+    if (freqEnd) f.frequency.exponentialRampToValueAtTime(freqEnd, now + dur);
+    f.Q.setValueAtTime(q, now);
+    const g = c.createGain();
+    g.gain.setValueAtTime(vol, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    src.connect(f);
+    f.connect(g);
+    g.connect(out);
     src.start(now);
-    src.stop(now + 0.018);
-
-    // 2. Deux partiels résonants de la résine (claquement cristallin sans son "bip")
-    const freqs = [2150 * pitchJitter, 3480 * pitchJitter];
-    freqs.forEach((f, idx) => {
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(f, now);
-      osc.frequency.exponentialRampToValueAtTime(f * 0.72, now + 0.018);
-      g.gain.setValueAtTime(vol * (idx === 0 ? 0.42 : 0.22), now);
-      g.gain.exponentialRampToValueAtTime(0.001, now + (idx === 0 ? 0.022 : 0.014));
-      osc.connect(g);
-      g.connect(this._out());
-      osc.start(now);
-      osc.stop(now + 0.025);
-    });
+    src.stop(now + dur + 0.02);
   }
 
-  // Frappe naturelle du procédé en cuir sur la bille blanche (mat, boisé + léger frottement craie)
-  playCueStrike(intensity = 0.7) {
-    if (!this.enabled) return;
-    this._init();
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
+  _tone(out, { type = 'sine', f0, f1 = null, vol = 0.2, dur = 0.1, at = 0, attack = 0.002 }) {
+    const c = this.ctx;
+    const now = c.currentTime + at;
+    const osc = c.createOscillator();
+    const g = c.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(f0, now);
+    if (f1) osc.frequency.exponentialRampToValueAtTime(f1, now + dur);
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.exponentialRampToValueAtTime(vol, now + attack);
+    g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(g);
+    g.connect(out);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  }
+
+  // Choc bille contre bille (résine phénolique : clic sec + deux partiels cristallins)
+  playBallHit(intensity = 0.7, x) {
+    if (!this._ready() || intensity < 0.03 || !this._throttle('ball', 9)) return;
+    const clamped = Math.max(0.05, Math.min(1, intensity));
+    const vol = 0.1 + Math.pow(clamped, 1.15) * 0.7;
+    const j = 0.95 + Math.random() * 0.1;
+    const out = this._out(this.panFromX(x), 0.08 + clamped * 0.1);
+    this._noiseBurst(out, { freq: (2900 + clamped * 1300) * j, q: 2.6, vol: vol * 0.9, dur: 0.014 });
+    this._tone(out, { f0: 2150 * j, f1: 1550 * j, vol: vol * 0.42, dur: 0.024 });
+    this._tone(out, { f0: 3480 * j, f1: 2500 * j, vol: vol * 0.2, dur: 0.016 });
+    // Corps grave sur les chocs violents (casse)
+    if (clamped > 0.55) this._tone(out, { f0: 420 * j, f1: 180, vol: vol * 0.25, dur: 0.05 });
+  }
+
+  // Frappe du procédé en cuir (mat, boisé) + frottement de craie
+  playCueStrike(intensity = 0.7, x) {
+    if (!this._ready()) return;
     const clamped = Math.max(0.08, Math.min(1, intensity));
     const vol = 0.18 + clamped * 0.58;
-
-    // Corps mat du procédé cuir
-    const osc = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(260 + clamped * 160, now);
-    osc.frequency.exponentialRampToValueAtTime(72, now + 0.048);
-    g.gain.setValueAtTime(vol * 0.85, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
-    osc.connect(g);
-    g.connect(this._out());
-    osc.start(now);
-    osc.stop(now + 0.06);
-
-    // Léger transitoire craie/cuir
-    const src = this.ctx.createBufferSource();
-    src.buffer = this.noiseBuffer;
-    const lp = this.ctx.createBiquadFilter();
-    lp.type = 'bandpass';
-    lp.frequency.setValueAtTime(1400 + clamped * 800, now);
-    lp.Q.setValueAtTime(1.8, now);
-    const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(vol * 0.45, now);
-    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.018);
-    src.connect(lp);
-    lp.connect(ng);
-    ng.connect(this._out());
-    src.start(now);
-    src.stop(now + 0.022);
+    const out = this._out(this.panFromX(x), 0.12);
+    this._tone(out, { type: 'triangle', f0: 260 + clamped * 160, f1: 72, vol: vol * 0.85, dur: 0.055 });
+    this._noiseBurst(out, { freq: 1400 + clamped * 900, q: 1.8, vol: vol * 0.45, dur: 0.018 });
+    this._noiseBurst(out, { type: 'highpass', freq: 5200, q: 0.7, vol: vol * 0.12, dur: 0.03 });
+    if (clamped > 0.75) this._tone(out, { f0: 95, f1: 45, vol: vol * 0.35, dur: 0.12 }); // impact de casse
   }
 
-  // Rebond sourd sur bande en caoutchouc + drap
-  playRailHit(intensity = 0.6) {
-    if (!this.enabled) return;
-    this._init();
-    if (!this.ctx || intensity < 0.04) return;
-    const now = this.ctx.currentTime;
+  // Rebond sourd sur la bande en caoutchouc
+  playRailHit(intensity = 0.6, x) {
+    if (!this._ready() || intensity < 0.04 || !this._throttle('rail', 6)) return;
     const clamped = Math.max(0.05, Math.min(1, intensity));
     const vol = 0.08 + clamped * 0.46;
-
-    const osc = this.ctx.createOscillator();
-    const gain = this.ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(132 + clamped * 28, now);
-    osc.frequency.exponentialRampToValueAtTime(48, now + 0.075);
-    gain.gain.setValueAtTime(vol, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.085);
-    osc.connect(gain);
-    gain.connect(this._out());
-    osc.start(now);
-    osc.stop(now + 0.09);
+    const out = this._out(this.panFromX(x), 0.14);
+    this._tone(out, { f0: 132 + clamped * 30, f1: 48, vol, dur: 0.085 });
+    this._noiseBurst(out, { type: 'lowpass', freq: 520, q: 0.8, vol: vol * 0.55, dur: 0.05 });
+    this._noiseBurst(out, { freq: 1800, q: 3, vol: vol * 0.12, dur: 0.012 });
   }
 
-  // Chute naturelle dans la poche (rebond cuir + descente dans le rail)
-  playPocket() {
-    if (!this.enabled) return;
-    this._init();
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
-
+  // Chute dans la poche : impact cuir, cliquetis dans le panier puis roulement dans la goulotte
+  playPocket(x) {
+    if (!this._ready() || !this._throttle('pocket', 4)) return;
+    const out = this._out(this.panFromX(x), 0.22);
     [
-      { delay: 0,    f0: 175, f1: 58, v: 0.45, dur: 0.095 },
-      { delay: 0.08, f0: 125, f1: 48, v: 0.28, dur: 0.11  },
-      { delay: 0.16, f0: 95,  f1: 42, v: 0.14, dur: 0.1   }
-    ].forEach((s) => {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(s.f0, now + s.delay);
-      osc.frequency.exponentialRampToValueAtTime(s.f1, now + s.delay + s.dur);
-      gain.gain.setValueAtTime(s.v, now + s.delay);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + s.delay + s.dur + 0.01);
-      osc.connect(gain);
-      gain.connect(this._out());
-      osc.start(now + s.delay);
-      osc.stop(now + s.delay + s.dur + 0.015);
-    });
+      { at: 0, f0: 175, f1: 58, v: 0.45, d: 0.095 },
+      { at: 0.08, f0: 125, f1: 48, v: 0.26, d: 0.11 },
+      { at: 0.17, f0: 95, f1: 42, v: 0.12, d: 0.1 }
+    ].forEach((s) => this._tone(out, { f0: s.f0, f1: s.f1, vol: s.v, dur: s.d, at: s.at }));
+    for (let i = 0; i < 3; i++) {
+      this._noiseBurst(out, { freq: 1300 + Math.random() * 900, q: 4, vol: 0.08 - i * 0.02, dur: 0.012, at: 0.05 + i * 0.07 + Math.random() * 0.03 });
+    }
+    this._noiseBurst(out, { type: 'lowpass', freq: 900, freqEnd: 180, q: 0.6, vol: 0.09, dur: 0.55, at: 0.22 });
   }
 
-  playChime(notes = [523.25, 659.25, 783.99]) {
-    if (!this.enabled) return;
-    this._init();
-    if (!this.ctx) return;
-    const now = this.ctx.currentTime;
+  // Roulement continu : volume proportionnel à la vitesse totale des billes
+  setRolling(level = 0, x) {
+    if (!this.ctx || !this.loopNoise) return;
+    const c = this.ctx;
+    const target = this._enabled ? Math.max(0, Math.min(1, level)) * 0.16 : 0;
+    if (!this.rolling) {
+      if (target <= 0.001) return;
+      const src = c.createBufferSource();
+      src.buffer = this.loopNoise;
+      src.loop = true;
+      const f = c.createBiquadFilter();
+      f.type = 'bandpass';
+      f.frequency.value = 220;
+      f.Q.value = 0.7;
+      const g = c.createGain();
+      g.gain.value = 0;
+      const out = this._out(0, 0.06);
+      src.connect(f);
+      f.connect(g);
+      g.connect(out);
+      src.start();
+      this.rolling = { src, f, g, out };
+    }
+    const now = c.currentTime;
+    this.rolling.g.gain.setTargetAtTime(target, now, 0.09);
+    this.rolling.f.frequency.setTargetAtTime(170 + level * 160, now, 0.1);
+    if (target <= 0.001 && level <= 0) {
+      const r = this.rolling;
+      this.rolling = null;
+      setTimeout(() => { try { r.src.stop(); } catch (_) {} }, 400);
+    }
+  }
+
+  playChime(notes = [523.25, 659.25, 783.99], vol = 0.16) {
+    if (!this._ready()) return;
+    const out = this._out(0, 0.28);
     notes.forEach((freq, i) => {
-      const osc = this.ctx.createOscillator();
-      const gain = this.ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, now + i * 0.07);
-      gain.gain.setValueAtTime(0.16, now + i * 0.07);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.07 + 0.28);
-      osc.connect(gain);
-      gain.connect(this._out());
-      osc.start(now + i * 0.07);
-      osc.stop(now + i * 0.07 + 0.3);
+      this._tone(out, { f0: freq, vol, dur: 0.3, at: i * 0.07, attack: 0.004 });
+      this._tone(out, { type: 'triangle', f0: freq * 2.004, vol: vol * 0.18, dur: 0.22, at: i * 0.07, attack: 0.004 });
     });
   }
 
+  // Signal d'erreur grave (faute)
   playFoul() {
-    this.playChime([220, 175]);
+    if (!this._ready()) return;
+    const out = this._out(0, 0.18);
+    const c = this.ctx;
+    const now = c.currentTime;
+    const lp = c.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(900, now);
+    lp.frequency.exponentialRampToValueAtTime(260, now + 0.4);
+    lp.connect(out);
+    this._tone(lp, { type: 'sawtooth', f0: 233, f1: 116, vol: 0.13, dur: 0.38 });
+    this._tone(lp, { type: 'sawtooth', f0: 220, f1: 110, vol: 0.11, dur: 0.38, at: 0.02 });
+  }
+
+  // Fanfare de victoire : arpège brillant + accord tenu + scintillements
+  playWin() {
+    if (!this._ready()) return;
+    const out = this._out(0, 0.35);
+    const arp = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    arp.forEach((f, i) => {
+      this._tone(out, { type: 'triangle', f0: f, vol: 0.14, dur: 0.22, at: i * 0.085 });
+      this._tone(out, { f0: f / 2, vol: 0.06, dur: 0.22, at: i * 0.085 });
+    });
+    [523.25, 659.25, 783.99, 1046.5].forEach((f) => {
+      this._tone(out, { type: 'triangle', f0: f, vol: 0.07, dur: 1.2, at: 0.45, attack: 0.03 });
+    });
+    for (let i = 0; i < 6; i++) {
+      this._tone(out, { f0: 2093 + Math.random() * 1500, vol: 0.035, dur: 0.12, at: 0.5 + i * 0.09 });
+    }
+  }
+
+  // Montée de niveau : glissando ascendant + accord
+  playLevelUp() {
+    if (!this._ready()) return;
+    const out = this._out(0, 0.3);
+    this._tone(out, { f0: 330, f1: 1320, vol: 0.09, dur: 0.45 });
+    [659.25, 830.6, 987.8, 1318.5].forEach((f, i) => this._tone(out, { type: 'triangle', f0: f, vol: 0.11, dur: 0.35, at: 0.32 + i * 0.06 }));
+  }
+
+  // Combo : la note monte avec la série
+  playCombo(n = 2) {
+    const base = 587.33 * Math.pow(2, Math.min(7, n - 2) / 12 * 2);
+    this.playChime([base, base * 1.335], 0.14);
+  }
+
+  // Bip du chrono (plus aigu sur les 2 dernières secondes)
+  playTick(secLeft = 5) {
+    if (!this._ready()) return;
+    const out = this._out(0, 0.05);
+    this._tone(out, { type: 'square', f0: secLeft <= 2 ? 1320 : 880, vol: 0.05, dur: 0.07 });
+  }
+
+  // Sons d'interface (clic de bouton, ouverture de fenêtre)
+  playUiClick() {
+    if (!this._ready() || !this._throttle('ui', 2)) return;
+    const out = this._out(0, 0.03);
+    this._noiseBurst(out, { type: 'highpass', freq: 3200, q: 0.7, vol: 0.06, dur: 0.012 });
+    this._tone(out, { f0: 1750, f1: 1200, vol: 0.04, dur: 0.03 });
+  }
+
+  playUiOpen() {
+    if (!this._ready()) return;
+    const out = this._out(0, 0.12);
+    this._noiseBurst(out, { freq: 500, freqEnd: 2600, q: 1.2, vol: 0.06, dur: 0.18 });
   }
 }
 
-// --- 3. EFFETS VISUELS ---
+// --- 3. EFFETS VISUELS (particules additives, traînées, éclairs, feux d'artifice) ---
+const REDUCED_MOTION = typeof window !== 'undefined' && window.matchMedia
+  && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+const FX_MAX_PARTICLES = 420;
+
 const fx = {
   particles: [],
   shockwaves: [],
+  flashes: [],
   texts: [],
+  trails: new Map(),
   shake: 0,
+  screenFlash: 0,
+  screenFlashColor: '255, 236, 170',
+
+  _push(p) {
+    if (this.particles.length >= FX_MAX_PARTICLES) this.particles.shift();
+    this.particles.push(p);
+  },
+
+  addShake(v) {
+    if (REDUCED_MOTION) return;
+    this.shake = Math.max(this.shake, v);
+  },
 
   spawnSparks(x, y, color = '#ffffff', count = 8, speed = 3.5) {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const v = (0.4 + Math.random() * 0.9) * speed;
-      this.particles.push({
-        x, y,
-        vx: Math.cos(a) * v,
-        vy: Math.sin(a) * v,
-        life: 1,
-        decay: 2.2 + Math.random() * 1.5,
-        size: 1.8 + Math.random() * 2.5,
-        color
+      this._push({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        life: 1, decay: 2.2 + Math.random() * 1.5,
+        size: 1.6 + Math.random() * 2.4, color, glow: true
       });
     }
   },
 
-  spawnShockwave(x, y, color = 'rgba(255,255,255,0.65)', maxR = 36) {
-    this.shockwaves.push({ x, y, r: 6, maxR, life: 1, color });
+  // Petite poussière de craie sur la bande
+  spawnDust(x, y, count = 5) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = 0.3 + Math.random() * 0.8;
+      this._push({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        life: 0.8, decay: 1.6 + Math.random(), size: 2 + Math.random() * 2.5,
+        color: 'rgba(226, 232, 240, 0.55)'
+      });
+    }
   },
 
-  spawnText(x, y, text, color = '#fbbf24') {
-    this.texts.push({ x, y, text, color, life: 1 });
+  spawnShockwave(x, y, color = 'rgba(255,255,255,0.65)', maxR = 36, width = 2.5) {
+    this.shockwaves.push({ x, y, r: 6, maxR, life: 1, color, width });
+  },
+
+  // Halo lumineux bref (impact, poche)
+  spawnFlash(x, y, r = 30, color = '255, 255, 255') {
+    this.flashes.push({ x, y, r, color, life: 1 });
+  },
+
+  spawnText(x, y, text, color = '#fbbf24', size = 18) {
+    this.texts.push({ x, y, text, color, size, life: 1, age: 0 });
   },
 
   spawnConfetti(x, y, count = 55) {
@@ -363,27 +517,86 @@ const fx = {
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const v = 2 + Math.random() * 6.5;
-      this.particles.push({
-        x, y,
-        vx: Math.cos(a) * v,
-        vy: Math.sin(a) * v - 1.5,
-        life: 1.35 + Math.random() * 0.4,
-        decay: 0.75 + Math.random() * 0.45,
-        size: 3 + Math.random() * 3.2,
-        color: palette[i % palette.length]
+      this._push({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 2.5,
+        life: 1.6 + Math.random() * 0.5, decay: 0.6 + Math.random() * 0.35,
+        size: 3 + Math.random() * 3.2, color: palette[i % palette.length],
+        gravity: 0.12, confetti: true, rot: Math.random() * 6, vr: (Math.random() - 0.5) * 0.4
       });
     }
   },
 
+  // Bouquet de feu d'artifice (particules additives avec gravité)
+  spawnFirework(x, y, color = '#fbbf24', count = 46) {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2 + Math.random() * 0.1;
+      const v = 3.2 + Math.random() * 2.6;
+      this._push({
+        x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v,
+        life: 1.2, decay: 0.9 + Math.random() * 0.4, size: 2 + Math.random() * 1.8,
+        color, glow: true, gravity: 0.05
+      });
+    }
+    this.spawnFlash(x, y, 70, '255, 240, 200');
+  },
+
+  flashScreen(strength = 0.35, rgb = '255, 236, 170') {
+    if (REDUCED_MOTION) strength *= 0.4;
+    this.screenFlash = Math.max(this.screenFlash, strength);
+    this.screenFlashColor = rgb;
+  },
+
+  // Traînées des billes en mouvement (mémorise les dernières positions)
+  updateTrails(balls) {
+    for (const b of balls) {
+      let t = this.trails.get(b.num);
+      const speed = Math.hypot(b.vx, b.vy);
+      if (b.potted || speed < 2.2) {
+        if (t && t.length) t.shift();
+        if (t && t.length === 0) this.trails.delete(b.num);
+        continue;
+      }
+      if (!t) { t = []; this.trails.set(b.num, t); }
+      t.push({ x: b.x, y: b.y });
+      if (t.length > 9) t.shift();
+    }
+  },
+
+  drawTrails(ctx, colorFor) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const [num, pts] of this.trails) {
+      if (pts.length < 2) continue;
+      const color = colorFor(num);
+      for (let i = 1; i < pts.length; i++) {
+        const k = i / pts.length;
+        ctx.globalAlpha = k * 0.28;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = POOL_CONFIG.BALL_R * 1.5 * k;
+        ctx.beginPath();
+        ctx.moveTo(pts[i - 1].x, pts[i - 1].y);
+        ctx.lineTo(pts[i].x, pts[i].y);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  },
+
+  clearTrails() { this.trails.clear(); },
+
   update(dt) {
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 28);
+    if (this.screenFlash > 0) this.screenFlash = Math.max(0, this.screenFlash - dt * 1.8);
 
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.x += p.vx * dt * 60;
       p.y += p.vy * dt * 60;
-      p.vx *= 0.94;
-      p.vy *= 0.94;
+      const drag = p.confetti ? 0.975 : 0.94;
+      p.vx *= drag;
+      p.vy *= drag;
+      if (p.gravity) p.vy += p.gravity * dt * 60;
+      if (p.confetti) p.rot += p.vr * dt * 60;
       p.life -= p.decay * dt;
       if (p.life <= 0) this.particles.splice(i, 1);
     }
@@ -395,8 +608,15 @@ const fx = {
       if (s.life <= 0) this.shockwaves.splice(i, 1);
     }
 
+    for (let i = this.flashes.length - 1; i >= 0; i--) {
+      const f = this.flashes[i];
+      f.life -= dt * 5;
+      if (f.life <= 0) this.flashes.splice(i, 1);
+    }
+
     for (let i = this.texts.length - 1; i >= 0; i--) {
       const t = this.texts[i];
+      t.age += dt;
       t.y -= dt * 38;
       t.life -= dt * 0.9;
       if (t.life <= 0) this.texts.splice(i, 1);
@@ -404,37 +624,74 @@ const fx = {
   },
 
   draw(ctx) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    for (const f of this.flashes) {
+      const g = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r);
+      g.addColorStop(0, `rgba(${f.color}, ${0.55 * f.life})`);
+      g.addColorStop(1, `rgba(${f.color}, 0)`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+
     for (const s of this.shockwaves) {
       ctx.save();
       ctx.globalAlpha = Math.max(0, s.life);
       ctx.strokeStyle = s.color;
-      ctx.lineWidth = 2.5 * s.life;
+      ctx.lineWidth = s.width * s.life;
       ctx.beginPath();
       ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
+    ctx.save();
     for (const p of this.particles) {
-      ctx.save();
-      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
       ctx.fillStyle = p.color;
+      if (p.confetti) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+        ctx.restore();
+        continue;
+      }
+      ctx.globalCompositeOperation = p.glow ? 'lighter' : 'source-over';
       ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
+      ctx.arc(p.x, p.y, Math.max(0.3, p.size * Math.min(1, p.life)), 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
     }
+    ctx.restore();
 
     for (const t of this.texts) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, t.life * 1.4);
-      ctx.font = '900 18px system-ui, sans-serif';
+      // Effet « pop » : grossit puis se stabilise
+      const pop = 1 + 0.45 * Math.max(0, 1 - t.age * 7);
+      ctx.translate(t.x, t.y);
+      ctx.scale(pop, pop);
+      ctx.font = `900 ${t.size}px "Rajdhani", system-ui, sans-serif`;
       ctx.textAlign = 'center';
-      ctx.strokeStyle = 'rgba(0,0,0,0.75)';
-      ctx.lineWidth = 4;
-      ctx.strokeText(t.text, t.x, t.y);
+      ctx.textBaseline = 'middle';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+      ctx.lineWidth = Math.max(4, t.size * 0.22);
+      ctx.strokeText(t.text, 0, 0);
+      ctx.shadowColor = t.color;
+      ctx.shadowBlur = 14;
       ctx.fillStyle = t.color;
-      ctx.fillText(t.text, t.x, t.y);
+      ctx.fillText(t.text, 0, 0);
+      ctx.restore();
+    }
+
+    if (this.screenFlash > 0.01) {
+      ctx.save();
+      ctx.fillStyle = `rgba(${this.screenFlashColor}, ${this.screenFlash})`;
+      ctx.fillRect(0, 0, POOL_CONFIG.CANVAS_W, POOL_CONFIG.CANVAS_H);
       ctx.restore();
     }
   }
@@ -541,40 +798,48 @@ const rewardManager = new RewardManager(profile, POOL_RULES);
 let engine = null;
 engine = new PoolEngine({
   cueStrike: ({ x, y, intensity, isBreak }) => {
-    audio.playCueStrike(intensity);
-    fx.spawnSparks(x, y, '#7dd3fc', 7, 2.5);
+    audio.playCueStrike(intensity, x);
+    fx.spawnSparks(x, y, '#7dd3fc', 6 + Math.round(intensity * 6), 2 + intensity * 2);
+    fx.spawnFlash(x, y, 18 + intensity * 26, '125, 211, 252');
     if (isBreak && intensity > 0.65) {
       vibrate(35);
-      fx.shake = 6 * intensity;
-      fx.spawnText(x, y - 24, 'CASSE !', '#38bdf8');
+      fx.addShake(6 * intensity);
+      fx.spawnText(x, y - 28, 'CASSE !', '#38bdf8', 24);
       if (engine.vsAI && engine.currentPlayer === 1) {
         setTimeout(() => showChatBubble(2, 'Belle casse ! 💥'), 650);
       }
     }
   },
   ballHit: ({ x, y, intensity }) => {
-    audio.playBallHit(intensity);
+    audio.playBallHit(intensity, x);
+    if (intensity > 0.2) fx.spawnFlash(x, y, 10 + intensity * 26);
     if (intensity > 0.45) {
       fx.spawnSparks(x, y, '#fef08a', Math.floor(4 + intensity * 6), 2.5 + intensity * 2.5);
       fx.spawnShockwave(x, y, 'rgba(255,255,255,0.55)', 24 + intensity * 18);
     }
-    if (intensity > 0.85) { fx.shake = Math.max(fx.shake, 4); vibrate(18); }
+    if (intensity > 0.85) { fx.addShake(4); vibrate(18); }
   },
-  railHit: ({ intensity }) => {
-    audio.playRailHit(intensity);
+  railHit: ({ x, y, intensity }) => {
+    audio.playRailHit(intensity, x);
+    if (intensity > 0.3) fx.spawnDust(x, y, 2 + Math.round(intensity * 4));
   },
   pocketed: ({ x, y, ballNum }) => {
-    audio.playPocket();
+    audio.playPocket(x);
     vibrate([12, 20, 12]);
-    fx.spawnShockwave(x, y, '#34d399', 42);
-    fx.spawnSparks(x, y, ballNum === 0 ? '#ef4444' : '#fbbf24', 12, 3.5);
+    const col = ballDisplayColor(ballNum);
+    fx.spawnFlash(x, y, 54, ballNum === 0 ? '239, 68, 68' : '255, 214, 120');
+    fx.spawnShockwave(x, y, col, 46, 3.5);
+    fx.spawnShockwave(x, y, 'rgba(255,255,255,0.6)', 30, 2);
+    fx.spawnSparks(x, y, ballNum === 0 ? '#ef4444' : col, 14, 3.8);
+    fx.spawnSparks(x, y, '#fff3c4', 6, 2.2);
+    if (ballNum === 8) fx.addShake(5);
   },
   goodTurn: (payload) => {
     const res = rewardManager.handleGoodTurn({ ...payload, vsAI: engine.vsAI });
     if (res.awarded) {
       fx.spawnText(res.x ?? POOL_CONFIG.CANVAS_W / 2, (res.y ?? POOL_CONFIG.CANVAS_H / 2) - 10, `+${res.xpGain} XP`, '#34d399');
       if (res.leveledUp) {
-        audio.playChime([523, 659, 784, 1046]);
+        celebrateLevelUp();
         showToast(`🎉 Niveau ${profile.data.level} atteint ! Queue ${profile.getActiveCue().name}`);
       }
       updateHUD();
@@ -588,14 +853,16 @@ engine = new PoolEngine({
       profile.save();
     }
     if (payload.player === 1 && payload.combo >= 2) {
-      audio.playChime([587, 784]);
-      fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 110, `COMBO x${payload.combo} !`, '#fbbf24');
+      audio.playCombo(payload.combo);
+      fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 110, `COMBO x${payload.combo} !`, '#fbbf24', 22 + Math.min(12, payload.combo * 2));
+      fx.spawnSparks(POOL_CONFIG.CANVAS_W / 2, 110, '#fbbf24', 10 + payload.combo * 3, 4);
       if (engine.vsAI) setTimeout(() => showChatBubble(2, 'Bien joué ! 👏'), 450);
     }
   },
   foul: ({ reason, twoShots, cuePotted }) => {
     audio.playFoul();
-    fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 120, twoShots ? 'FAUTE • 2 COUPS !' : 'FAUTE !', '#f87171');
+    fx.flashScreen(0.18, '239, 68, 68');
+    fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 120, twoShots ? 'FAUTE • 2 COUPS !' : 'FAUTE !', '#f87171', 24);
     if (twoShots) {
       showToast(reason + (cuePotted ? ' 2 coups + bille en main.' : ' 2 coups pour l’adversaire.'));
     } else {
@@ -656,10 +923,10 @@ engine = new PoolEngine({
         }
       }
     }
+    if (res.leveledUp) setTimeout(celebrateLevelUp, 900);
     if (winner === 1) {
-      audio.playChime([523.25, 659.25, 783.99, 1046.5]);
-      fx.spawnSparks(POOL_CONFIG.CANVAS_W / 2, POOL_CONFIG.CANVAS_H / 2, '#fbbf24', 35, 6);
-      fx.spawnConfetti(POOL_CONFIG.CANVAS_W / 2, POOL_CONFIG.CANVAS_H * 0.42, 65);
+      audio.playWin();
+      celebrateWin();
       if (engine.vsAI) showChatBubble(2, 'GG ! 🏆');
     } else {
       audio.playFoul();
@@ -676,8 +943,8 @@ engine = new PoolEngine({
       const lres = meta.evaluateLuckyShot(engine, profile);
       if (lres) {
         if (lres.won) {
-          audio.playChime([523.25, 659.25, 783.99, 1046.5]);
-          fx.spawnSparks(meta.luckyShot.targetX, meta.luckyShot.targetY, '#fbbf24', 30, 5);
+          audio.playWin();
+          fx.spawnFirework(meta.luckyShot.targetX, meta.luckyShot.targetY, '#fbbf24', 50);
           showToast(`🎯 ${lres.label} +${lres.coins} 🪙 • +${lres.xp} XP`);
         } else {
           audio.playFoul();
@@ -704,6 +971,42 @@ engine = new PoolEngine({
   }
 });
 engine.ruleMode = gameStyle;
+
+// Couleur affichée d'une bille (le mode Rouge/Jaune n'utilise pas les couleurs US)
+function ballDisplayColor(num) {
+  if (num === 0) return '#f8fafc';
+  if (num === 8) return '#e2e8f0';
+  if (gameStyle === 'uk') return num <= 7 ? '#ef4444' : '#facc15';
+  return BALL_COLORS[num] || '#ffffff';
+}
+
+// Victoire : flash doré, confettis et bouquets de feu d'artifice successifs
+function celebrateWin() {
+  const W = POOL_CONFIG.CANVAS_W;
+  const H = POOL_CONFIG.CANVAS_H;
+  fx.flashScreen(0.4);
+  fx.spawnConfetti(W / 2, H * 0.42, 70);
+  const colors = ['#fbbf24', '#38bdf8', '#f472b6', '#34d399', '#fde68a'];
+  const gid = engine.gameId;
+  for (let i = 0; i < 5; i++) {
+    setTimeout(() => {
+      if (engine.gameId !== gid) return;
+      fx.spawnFirework(W * (0.2 + Math.random() * 0.6), H * (0.2 + Math.random() * 0.4), colors[i % colors.length]);
+    }, 180 + i * 260);
+  }
+}
+
+// Montée de niveau : anneau doré, grand texte et son dédié
+function celebrateLevelUp() {
+  const W = POOL_CONFIG.CANVAS_W;
+  const H = POOL_CONFIG.CANVAS_H;
+  audio.playLevelUp();
+  fx.flashScreen(0.22, '253, 230, 138');
+  fx.spawnShockwave(W / 2, H / 2, '#fbbf24', 260, 5);
+  fx.spawnShockwave(W / 2, H / 2, 'rgba(255,255,255,0.7)', 190, 3);
+  fx.spawnSparks(W / 2, H / 2, '#fde68a', 40, 7);
+  fx.spawnText(W / 2, H / 2, `NIVEAU ${profile.data.level} !`, '#fde68a', 40);
+}
 
 function drawRoundedRect(c, x, y, w, h, r) {
   c.beginPath();
@@ -1375,6 +1678,12 @@ function setUserPaused(paused) {
   }
 }
 
+// Petit « clic » feutré sur tous les boutons de l'interface
+document.addEventListener('pointerdown', (e) => {
+  const btn = e.target && e.target.closest ? e.target.closest('button') : null;
+  if (btn && !btn.disabled) audio.playUiClick();
+}, { capture: true, passive: true });
+
 document.getElementById('btn-pause').addEventListener('click', () => {
   setUserPaused(!isUserPaused);
 });
@@ -1841,6 +2150,20 @@ function drawAimAndCue() {
   ctx.fillStyle = 'rgba(0,0,0,0.35)';
   ctx.fillRect(-pullback - cueLen, 4, cueLen, 7);
 
+  // Lueur de charge sur le procédé : plus la puissance monte, plus elle s'intensifie (cyan -> rouge)
+  if (!strikeAnim && shotPower > 0.05) {
+    const hue = 190 - shotPower * 190;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const gr = ctx.createRadialGradient(-pullback - 3, 0, 0, -pullback - 3, 0, 10 + shotPower * 22);
+    gr.addColorStop(0, `hsla(${hue}, 100%, 65%, ${0.35 + shotPower * 0.45})`);
+    gr.addColorStop(1, `hsla(${hue}, 100%, 55%, 0)`);
+    ctx.fillStyle = gr;
+    ctx.beginPath();
+    ctx.arc(-pullback - 3, 0, 10 + shotPower * 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
   ctx.fillStyle = skin.tip;
   ctx.fillRect(-pullback - 6, -3, 6, 6);
 
@@ -2010,7 +2333,7 @@ function loop(now) {
     const secLeft = Math.ceil(shotClock);
     if (secLeft <= 5 && secLeft > 0 && secLeft < lastClockBeepSec) {
       lastClockBeepSec = secLeft;
-      audio.playChime([880]);
+      audio.playTick(secLeft);
     }
     const clockMax = getCueClockMax(engine.currentPlayer);
     const pct = Math.max(0, (shotClock / clockMax) * 100);
@@ -2039,6 +2362,15 @@ function loop(now) {
 
   engine.update(dt);
   fx.update(dt);
+  fx.updateTrails(engine.balls);
+  // Son de roulement : proportionnel à la vitesse cumulée des billes en mouvement
+  if (engine.state === 'MOVING') {
+    let total = 0;
+    for (const b of engine.balls) if (!b.potted) total += Math.hypot(b.vx, b.vy);
+    audio.setRolling(Math.min(1, total / 40));
+  } else {
+    audio.setRolling(0);
+  }
 
   ctx.save();
   ctx.clearRect(0, 0, POOL_CONFIG.CANVAS_W, POOL_CONFIG.CANVAS_H);
@@ -2071,6 +2403,8 @@ function loop(now) {
     const alpha = 1 - a.progress;
     drawBall(a.ball, a.x, a.y, scale, alpha);
   }
+
+  fx.drawTrails(ctx, ballDisplayColor);
 
   for (const b of engine.balls) {
     if (!b.potted) drawBall(b);
@@ -2124,6 +2458,7 @@ if (meta) {
   function toggleModal(id, open) {
     const el = document.getElementById(id);
     if (!el) return;
+    if (open && el.classList.contains('hidden')) audio.playUiOpen();
     el.classList.toggle('hidden', !open);
     el.classList.toggle('flex', open);
   }
@@ -2374,16 +2709,23 @@ if (meta) {
     const duration = 3600;
     const startTime = performance.now();
 
+    let lastSeg = -1;
     function animWheel(now) {
       const t = Math.min(1, (now - startTime) / duration);
       const ease = 1 - Math.pow(1 - t, 3);
       meta.spinState.angle = startAngle + (endAngle - startAngle) * ease;
+      // « Cliquet » de la roue à chaque segment qui passe sous la flèche
+      const seg = Math.floor(meta.spinState.angle / slice);
+      if (seg !== lastSeg) {
+        lastSeg = seg;
+        audio.playUiClick();
+      }
       meta.drawWheel(spinCanvas, meta.spinState.angle);
       if (t < 1) {
         requestAnimationFrame(animWheel);
       } else {
         meta.spinState.spinning = false;
-        audio.playChime([523.25, 659.25, 783.99, 1046.5]);
+        audio.playWin();
         document.getElementById('spin-status').textContent = `🎉 Gagné : ${won.label} !`;
         updateHUD();
       }
