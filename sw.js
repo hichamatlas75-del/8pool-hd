@@ -1,5 +1,5 @@
 const CACHE_PREFIX = '8ball-pool-hd-';
-const CACHE_NAME = `${CACHE_PREFIX}v10`;
+const CACHE_NAME = `${CACHE_PREFIX}v11`;
 const ASSETS = [
   './',
   './index.html',

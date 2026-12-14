@@ -1098,3 +1098,57 @@ html, body {
 .cue-stat-fill.aim   { background: linear-gradient(90deg, #38bdf8, #2563eb); }
 .cue-stat-fill.spin  { background: linear-gradient(90deg, #c084fc, #7c3aed); }
 .cue-stat-fill.time  { background: linear-gradient(90deg, #34d399, #10b981); }
+
+/* --- Bouton & Menu Pause Pro --- */
+.pause-hud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.5rem;
+  background: linear-gradient(135deg, #334155, #1e293b);
+  border: 1px solid rgba(251, 191, 36, 0.55);
+  color: #fef3c7;
+  font-size: 11px;
+  font-weight: 800;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+  transition: background 0.15s, transform 0.1s, border-color 0.15s;
+}
+
+.pause-hud-btn:hover {
+  background: linear-gradient(135deg, #475569, #334155);
+  border-color: #fbbf24;
+}
+
+.pause-hud-btn.active {
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #020617;
+  border-color: #fde68a;
+}
+
+.pause-card {
+  max-width: 330px;
+}
+
+.pause-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+
+.pause-btn-secondary {
+  width: 100%;
+  padding: 0.62rem 1rem;
+  border-radius: 0.7rem;
+  background: #1e293b;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  font-size: 13px;
+  font-weight: 700;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.pause-btn-secondary:hover {
+  background: #334155;
+  border-color: rgba(251, 191, 36, 0.45);
+}

@@ -54,8 +54,8 @@
         <button id="btn-diff" class="px-2 py-1 text-[10px] sm:text-[11px] font-bold rounded-lg bg-indigo-600 hover:bg-indigo-500 transition shadow" title="Difficulté de l'IA">
           IA: Pro
         </button>
-        <button id="btn-pause" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs transition" title="Pause">
-          ⏸️
+        <button id="btn-pause" class="pause-hud-btn" title="Mettre en pause (P)">
+          ⏸ Pause
         </button>
         <button id="btn-sound" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs transition" title="Son">
           🔊
@@ -164,6 +164,23 @@
       </div>
     </div>
   </main>
+
+  <!-- MODAL PAUSE -->
+  <div id="pause-modal" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden items-center justify-center z-50 p-4">
+    <div class="meta-card pause-card">
+      <div class="meta-header">
+        <h2>⏸ Jeu en pause</h2>
+        <button id="btn-close-pause" class="meta-close" title="Reprendre">✕</button>
+      </div>
+      <p id="pause-subtitle" class="meta-subtitle">La partie et le chronomètre sont mis en pause.</p>
+      <div class="pause-actions">
+        <button id="btn-resume-pause" class="meta-btn-primary">▶️ Reprendre la partie</button>
+        <button id="btn-restart-pause" class="pause-btn-secondary">🔄 Recommencer</button>
+        <button id="btn-sound-pause" class="pause-btn-secondary">🔊 Son : Activé</button>
+        <button id="btn-tables-pause" class="pause-btn-secondary">🏆 Changer d'arène</button>
+      </div>
+    </div>
+  </div>
 
   <!-- MODAL DE FIN DE PARTIE -->
   <div id="gameover-modal" class="fixed inset-0 bg-black/75 backdrop-blur-sm hidden items-center justify-center z-50 p-4">

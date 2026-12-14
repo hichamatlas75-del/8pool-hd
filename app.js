@@ -1213,14 +1213,32 @@ document.getElementById('btn-diff').addEventListener('click', (e) => {
   showToast(`Difficulté IA : ${DIFF_LABELS[next]}`);
 });
 
+function syncSoundButtons() {
+  const hudBtn = document.getElementById('btn-sound');
+  if (hudBtn) hudBtn.textContent = audio.enabled ? '🔊' : '🔇';
+  const pauseSoundBtn = document.getElementById('btn-sound-pause');
+  if (pauseSoundBtn) pauseSoundBtn.textContent = audio.enabled ? '🔊 Son : Activé' : '🔇 Son : Coupé';
+}
+
 function setUserPaused(paused) {
   isUserPaused = Boolean(paused);
   const btn = document.getElementById('btn-pause');
   if (btn) {
-    btn.textContent = isUserPaused ? '▶️' : '⏸️';
-    btn.title = isUserPaused ? 'Reprendre' : 'Pause';
+    btn.textContent = isUserPaused ? '▶ Reprendre' : '⏸ Pause';
+    btn.title = isUserPaused ? 'Reprendre la partie (P)' : 'Mettre en pause (P)';
+    btn.classList.toggle('active', isUserPaused);
+  }
+  const pauseModal = document.getElementById('pause-modal');
+  if (pauseModal) {
+    pauseModal.classList.toggle('hidden', !isUserPaused);
+    pauseModal.classList.toggle('flex', isUserPaused);
   }
   if (isUserPaused) {
+    syncSoundButtons();
+    const sub = document.getElementById('pause-subtitle');
+    if (sub && meta && meta.activeTable) {
+      sub.textContent = `${meta.activeTable.name} • ${engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : '2 Joueurs'} — Partie en pause.`;
+    }
     stopLoop();
     engine.setPaused(true);
     isAimingCanvas = false;
@@ -1232,7 +1250,6 @@ function setUserPaused(paused) {
     if (audio.ctx && audio.ctx.state === 'running') {
       audio.ctx.suspend().catch(() => {});
     }
-    showToast('Jeu en pause');
   } else if (!isBackgroundPaused) {
     engine.setPaused(false);
     requestWakeLock();
@@ -1247,9 +1264,39 @@ document.getElementById('btn-pause').addEventListener('click', () => {
   setUserPaused(!isUserPaused);
 });
 
-document.getElementById('btn-sound').addEventListener('click', (e) => {
+document.getElementById('btn-close-pause')?.addEventListener('click', () => setUserPaused(false));
+document.getElementById('btn-resume-pause')?.addEventListener('click', () => setUserPaused(false));
+document.getElementById('btn-restart-pause')?.addEventListener('click', () => {
+  setUserPaused(false);
+  document.getElementById('btn-restart')?.click();
+});
+document.getElementById('btn-sound-pause')?.addEventListener('click', () => {
   audio.enabled = !audio.enabled;
-  e.target.textContent = audio.enabled ? '🔊' : '🔇';
+  syncSoundButtons();
+});
+document.getElementById('btn-tables-pause')?.addEventListener('click', () => {
+  setUserPaused(false);
+  document.getElementById('btn-tables')?.click();
+});
+document.getElementById('pause-modal')?.addEventListener('click', (e) => {
+  if (e.target === e.currentTarget) setUserPaused(false);
+});
+
+window.addEventListener('keydown', (e) => {
+  const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+  if (tag === 'input' || tag === 'textarea') return;
+  if (e.key === 'p' || e.key === 'P') {
+    if (engine.state !== 'GAME_OVER' && !isAnyModalOpen()) {
+      setUserPaused(!isUserPaused);
+    }
+  } else if (e.key === 'Escape' && isUserPaused) {
+    setUserPaused(false);
+  }
+});
+
+document.getElementById('btn-sound').addEventListener('click', () => {
+  audio.enabled = !audio.enabled;
+  syncSoundButtons();
 });
 
 const btnFullscreen = document.getElementById('btn-fullscreen');
