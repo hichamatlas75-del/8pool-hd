@@ -142,7 +142,9 @@ class MetaManager {
   }
 
   ensureDailyMissions(profile, shouldSave = true) {
-    const today = new Date().toISOString().slice(0, 10);
+    // Date LOCALE (et non UTC) : les missions se renouvellent à minuit chez le joueur
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
     if (!profile.data.missions || profile.data.missions.date !== today) {
       profile.data.missions = {
         date: today,
@@ -303,7 +305,17 @@ class MetaManager {
     ctx.restore();
   }
 
-  setupLuckyShot(engine) {
+  setupLuckyShot(engine, profile = null) {
+    // Le Lucky Shot est consommé dès son lancement (recliquer ne permet pas de re-tirer la cible)
+    if (profile) {
+      if ((profile.data.freeLuckyShots || 0) > 0) {
+        profile.data.freeLuckyShots--;
+      } else {
+        profile.data.lastLuckyShotAt = Date.now();
+      }
+      profile.save();
+    }
+    this.luckyShot.prevVsAI = engine.vsAI;
     this.luckyShot.active = true;
     this.luckyShot.shotTaken = false;
     const { PAD, TABLE_W, TABLE_H } = POOL_CONFIG;
@@ -339,12 +351,6 @@ class MetaManager {
     if (!this.luckyShot.active || !this.luckyShot.shotTaken) return null;
     this.luckyShot.active = false;
     this.luckyShot.shotTaken = false;
-
-    if ((profile.data.freeLuckyShots || 0) > 0) {
-      profile.data.freeLuckyShots--;
-    } else {
-      profile.data.lastLuckyShotAt = Date.now();
-    }
 
     const b1 = engine.balls.find(b => b.num === 1);
     if (engine.cueBall.potted || !b1 || b1.potted) {

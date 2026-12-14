@@ -94,8 +94,9 @@ class RewardManager {
     this.rewardedGames = new Set();
   }
 
-  handleGoodTurn({ player, pots, combo, gameId, turnId, x, y }) {
-    if (player !== 1 || !pots || pots <= 0) {
+  handleGoodTurn({ player, pots, combo, gameId, turnId, x, y, vsAI = true }) {
+    // Pas de récompense en mode 2 joueurs (sinon on peut farmer en jouant contre soi-même)
+    if (!vsAI || player !== 1 || !pots || pots <= 0) {
       return { awarded: false, xpGain: 0, coinGain: 0, leveledUp: false, combo: 0 };
     }
     const turnKey = `${gameId}:${turnId}`;
@@ -116,9 +117,14 @@ class RewardManager {
     }
     this.rewardedGames.add(gameKey);
 
+    if (!vsAI) {
+      return { awarded: true, xpGain: 0, coinGain: 0, leveledUp: false, rewardText: 'Partie amicale : sans récompense' };
+    }
+    this.profile.data.gamesPlayed = (this.profile.data.gamesPlayed || 0) + 1;
+
     if (winner === 1) {
       const bonusMap = { easy: [80, 30], pro: [140, 60], master: [220, 120] };
-      const [xpGain, coinGain] = vsAI ? (bonusMap[aiDifficulty] || [140, 60]) : [80, 25];
+      const [xpGain, coinGain] = bonusMap[aiDifficulty] || [140, 60];
       this.profile.data.wins++;
       const leveledUp = this.profile.addRewards(xpGain, coinGain);
       const rewardText = `+${xpGain} XP • +${coinGain} 🪙` + (leveledUp ? ` • NIVEAU ${this.profile.data.level} !` : '');
@@ -454,14 +460,23 @@ let fineAimDir = 0; // -1 (gauche), 0 (neutre), 1 (droite)
 let shotPower = 0;
 let lastShotPower = 0;
 const SHOT_CLOCK_MAX = 30;
-function getCueClockMax() {
-  const skin = profile.getActiveCue();
+// Canne utilisée par un joueur : le profil pour le Joueur 1, la canne de base pour le Joueur 2 local
+function getPlayerCue(player = 1) {
+  return player === 1 ? profile.getActiveCue() : CUE_SKINS[0];
+}
+function getCueClockMax(player = 1) {
+  const skin = getPlayerCue(player);
   return (skin && skin.shotClockSec) ? skin.shotClockSec : SHOT_CLOCK_MAX;
 }
 let shotClock = getCueClockMax();
+let clockTurnKey = '';
 let lastClockBeepSec = 6;
 const p1TimerEl = document.getElementById('p1-timer');
 const p2TimerEl = document.getElementById('p2-timer');
+function isVsOverlayVisible() {
+  const el = document.getElementById('vs-overlay');
+  return Boolean(el && !el.classList.contains('hidden'));
+}
 const DISMISSIBLE_MODAL_IDS = ['profile-modal', 'tables-modal', 'spin-modal', 'missions-modal', 'shop-modal'];
 const ALL_MODAL_IDS = [...DISMISSIBLE_MODAL_IDS, 'gameover-modal'];
 const modalElements = ALL_MODAL_IDS.map((id) => document.getElementById(id)).filter(Boolean);
@@ -555,7 +570,7 @@ engine = new PoolEngine({
     fx.spawnSparks(x, y, ballNum === 0 ? '#ef4444' : '#fbbf24', 12, 3.5);
   },
   goodTurn: (payload) => {
-    const res = rewardManager.handleGoodTurn(payload);
+    const res = rewardManager.handleGoodTurn({ ...payload, vsAI: engine.vsAI });
     if (res.awarded) {
       fx.spawnText(res.x ?? POOL_CONFIG.CANVAS_W / 2, (res.y ?? POOL_CONFIG.CANVAS_H / 2) - 10, `+${res.xpGain} XP`, '#34d399');
       if (res.leveledUp) {
@@ -564,11 +579,11 @@ engine = new PoolEngine({
       }
       updateHUD();
     }
-    if (meta && payload.player === 1 && payload.pots > 0) {
+    if (meta && engine.vsAI && payload.player === 1 && payload.pots > 0) {
       meta.recordMissionProgress(profile, 'pots', payload.pots);
       if (payload.combo >= 2) meta.recordMissionProgress(profile, 'combo', 1);
     }
-    if (payload.player === 1 && payload.combo > (profile.data.bestCombo || 0)) {
+    if (engine.vsAI && payload.player === 1 && payload.combo > (profile.data.bestCombo || 0)) {
       profile.data.bestCombo = payload.combo;
       profile.save();
     }
@@ -592,9 +607,15 @@ engine = new PoolEngine({
     showToast(reason + ' Cliquez sur 🔄 pour recommencer.');
     updateHUD();
   },
-  aiShotReady: ({ angle, power, gameId }) => {
+  aiShotReady: ({ angle, power, spinX = 0, spinY = 0, gameId }) => {
     if (gameId !== engine.gameId) return;
-    aiPlan = { targetAngle: angle, power, timer: 0.75, gameId };
+    aiPlan = { targetAngle: angle, power, spinX, spinY, timer: 0.75, gameId };
+  },
+  pocketCalled: () => {
+    updateHUD();
+  },
+  pocketCallRequired: () => {
+    showToast('🎯 Annoncez d’abord une poche pour la bille 8 !');
   },
   gameOver: ({ winner, gameId }) => {
     const res = rewardManager.handleGameOver({
@@ -609,7 +630,6 @@ engine = new PoolEngine({
       const wasPaidStake = Boolean(meta.activeStakePaid);
       meta.activeStakePaid = false;
       if (engine.vsAI) {
-        profile.data.gamesPlayed = (profile.data.gamesPlayed || 0) + 1;
         if (winner === 1) {
           const prevUnlocked = new Set(profile.getUnlockedCues().map((c) => c.id));
           const prize = (wasPaidStake && meta.activeTable) ? meta.activeTable.prize : 0;
@@ -663,15 +683,22 @@ engine = new PoolEngine({
           audio.playFoul();
           showToast(`🎯 ${lres.label} Revenez demain ou gagnez un tir à la roue.`);
         }
+        const prevVsAI = meta.luckyShot.prevVsAI !== undefined ? meta.luckyShot.prevVsAI : true;
         setTimeout(() => {
-          engine.vsAI = true;
+          engine.vsAI = prevVsAI;
+          syncModeButtons();
           engine.resetGame();
         }, 1400);
       }
     }
+    // Le chrono ne repart à zéro qu'à un vrai nouveau tour (nouvelle partie, nouveau tir ou changement de joueur)
     if (engine.state === 'AIMING' || engine.state === 'BALL_IN_HAND') {
-      shotClock = getCueClockMax();
-      lastClockBeepSec = 6;
+      const key = `${engine.gameId}:${engine.turnId}:${engine.currentPlayer}`;
+      if (key !== clockTurnKey) {
+        clockTurnKey = key;
+        shotClock = getCueClockMax(engine.currentPlayer);
+        lastClockBeepSec = 6;
+      }
     }
     updateHUD();
   }
@@ -1092,10 +1119,22 @@ function updatePowerUI(p) {
 
 let activePowerPointerId = null;
 
+function humanNeedsPocketCall() {
+  return !(meta && meta.luckyShot.active)
+    && !(engine.vsAI && engine.currentPlayer === 2)
+    && typeof engine.needsPocketCall === 'function'
+    && engine.needsPocketCall();
+}
+
 function releasePowerShot() {
   if (!isDraggingPower) return;
   isDraggingPower = false;
   activePowerPointerId = null;
+  if (humanNeedsPocketCall()) {
+    showToast('🎯 Annoncez d’abord une poche pour la bille 8 !');
+    updatePowerUI(0);
+    return;
+  }
   if (shotPower > 0.06 && engine.state === 'AIMING' && !isUserPaused && !isBackgroundPaused) {
     lastShotPower = shotPower;
     updateLastPowerMarker();
@@ -1108,6 +1147,10 @@ function releasePowerShot() {
 powerTrack.addEventListener('pointerdown', (e) => {
   if (isUserPaused || isBackgroundPaused || strikeAnim || engine.state !== 'AIMING' || (engine.vsAI && engine.currentPlayer === 2)) return;
   e.preventDefault();
+  if (humanNeedsPocketCall()) {
+    showToast('🎯 Annoncez d’abord une poche pour la bille 8 (touchez une poche) !');
+    return;
+  }
   isDraggingPower = true;
   activePowerPointerId = e.pointerId;
   if (powerTrack.setPointerCapture) {
@@ -1192,13 +1235,19 @@ function bindFineAimButton(elId, dir) {
 bindFineAimButton('btn-aim-left', -1);
 bindFineAimButton('btn-aim-right', 1);
 
-document.getElementById('btn-style').addEventListener('click', (e) => {
+document.getElementById('btn-style').addEventListener('click', () => {
+  // Changer de règle en pleine partie relance une nouvelle partie (les règles ne changent jamais en cours de jeu)
+  if (!confirmAbandonIfNeeded('Changer de règle')) return;
   gameStyle = gameStyle === 'uk' ? 'us' : 'uk';
   engine.ruleMode = gameStyle;
-  if (gameStyle === 'us') engine.shotsRemaining = 1;
-  e.target.textContent = gameStyle === 'uk' ? 'Rouge/Jaune' : 'US 8-Ball';
+  syncModeButtons();
   buildTableCache();
-  showToast(gameStyle === 'uk' ? 'Mode Rouge/Jaune (2 coups sur faute)' : 'Mode US 8-Ball (WPA)');
+  savePrefs();
+  aiPlan = null;
+  strikeAnim = null;
+  if (isUserPaused) setUserPaused(false);
+  engine.resetGame();
+  showToast(gameStyle === 'uk' ? 'Mode Rouge/Jaune (2 coups sur faute) • nouvelle partie' : 'Mode US 8-Ball (WPA) • nouvelle partie');
   updateHUD();
 });
 
@@ -1208,10 +1257,76 @@ const DIFF_LABELS = { easy: 'Débutant', pro: 'Pro', master: 'Maître' };
 document.getElementById('btn-diff').addEventListener('click', (e) => {
   const next = DIFF_ORDER[(DIFF_ORDER.indexOf(engine.aiDifficulty) + 1) % DIFF_ORDER.length];
   engine.aiDifficulty = next;
-  e.target.textContent = `IA: ${DIFF_LABELS[next]}`;
-  if (engine.vsAI) document.getElementById('p2-name').textContent = `IA ${DIFF_LABELS[next]}`;
+  syncModeButtons();
+  savePrefs();
   showToast(`Difficulté IA : ${DIFF_LABELS[next]}`);
 });
+
+// --- PRÉFÉRENCES PERSISTANTES (son, mode, difficulté, règle) ---
+function savePrefs() {
+  if (meta && meta.luckyShot.active) return;
+  profile.data.prefs = {
+    sound: audio.enabled,
+    vsAI: engine.vsAI,
+    aiDifficulty: engine.aiDifficulty,
+    gameStyle
+  };
+  profile.save();
+}
+
+function syncModeButtons() {
+  const styleBtn = document.getElementById('btn-style');
+  if (styleBtn) styleBtn.textContent = gameStyle === 'uk' ? 'Rouge/Jaune' : 'US 8-Ball';
+  const modeBtn = document.getElementById('btn-mode');
+  if (modeBtn) modeBtn.textContent = engine.vsAI ? 'VS IA' : '2 JOUEURS';
+  const diffBtn = document.getElementById('btn-diff');
+  if (diffBtn) diffBtn.textContent = `IA: ${DIFF_LABELS[engine.aiDifficulty]}`;
+  const p2Name = document.getElementById('p2-name');
+  if (p2Name) p2Name.textContent = engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2';
+}
+
+function applySavedPrefs() {
+  const pr = profile.data.prefs;
+  if (!pr || typeof pr !== 'object') return;
+  if (typeof pr.sound === 'boolean') audio.enabled = pr.sound;
+  if (typeof pr.vsAI === 'boolean') engine.vsAI = pr.vsAI;
+  if (DIFF_ORDER.includes(pr.aiDifficulty)) engine.aiDifficulty = pr.aiDifficulty;
+  if (pr.gameStyle === 'uk' || pr.gameStyle === 'us') {
+    gameStyle = pr.gameStyle;
+    engine.ruleMode = gameStyle;
+  }
+  syncModeButtons();
+  syncSoundButtons();
+  buildTableCache();
+}
+
+// --- ABANDON D'UNE PARTIE EN COURS ---
+function isGameInProgress() {
+  return engine.vsAI
+    && engine.state !== 'GAME_OVER'
+    && engine.turnId > 0
+    && !(meta && meta.luckyShot.active);
+}
+
+function applyAbandonPenalty() {
+  profile.data.gamesPlayed = (profile.data.gamesPlayed || 0) + 1;
+  profile.data.rankPoints = Math.max(0, (profile.data.rankPoints || 0) - 10);
+  profile.data.winStreak = 0;
+  profile.save();
+  if (meta) meta.activeStakePaid = false;
+}
+
+// Retourne true si l'action peut continuer (aucune partie en cours, ou abandon confirmé et pénalisé)
+function confirmAbandonIfNeeded(actionLabel) {
+  if (!isGameInProgress()) return true;
+  const stake = (meta && meta.activeStakePaid && meta.activeTable)
+    ? ` La mise de ${meta.activeTable.entryFee} 🪙 sera perdue.`
+    : '';
+  const ok = window.confirm(`${actionLabel} ? La partie en cours comptera comme une défaite (−10 pts, série remise à zéro).${stake}`);
+  if (!ok) return false;
+  applyAbandonPenalty();
+  return true;
+}
 
 function syncSoundButtons() {
   const hudBtn = document.getElementById('btn-sound');
@@ -1273,6 +1388,7 @@ document.getElementById('btn-restart-pause')?.addEventListener('click', () => {
 document.getElementById('btn-sound-pause')?.addEventListener('click', () => {
   audio.enabled = !audio.enabled;
   syncSoundButtons();
+  savePrefs();
 });
 document.getElementById('btn-tables-pause')?.addEventListener('click', () => {
   setUserPaused(false);
@@ -1297,6 +1413,7 @@ window.addEventListener('keydown', (e) => {
 document.getElementById('btn-sound').addEventListener('click', () => {
   audio.enabled = !audio.enabled;
   syncSoundButtons();
+  savePrefs();
 });
 
 const btnFullscreen = document.getElementById('btn-fullscreen');
@@ -1326,7 +1443,12 @@ document.addEventListener('webkitfullscreenchange', () => setTimeout(resizeCanva
 
 function prepareArenaStakeForRematch(chargeStake) {
   if (!meta) return;
-  meta.luckyShot.active = false;
+  if (meta.luckyShot.active) {
+    // Quitter un Lucky Shot rend le mode de jeu d'origine
+    meta.luckyShot.active = false;
+    if (meta.luckyShot.prevVsAI !== undefined) engine.vsAI = meta.luckyShot.prevVsAI;
+    syncModeButtons();
+  }
   if (!engine.vsAI || !meta.activeTable || !chargeStake) {
     meta.activeStakePaid = false;
     return;
@@ -1343,10 +1465,11 @@ function prepareArenaStakeForRematch(chargeStake) {
   }
 }
 
-document.getElementById('btn-mode').addEventListener('click', (e) => {
+document.getElementById('btn-mode').addEventListener('click', () => {
+  if (!confirmAbandonIfNeeded('Changer de mode')) return;
   engine.vsAI = !engine.vsAI;
-  e.target.textContent = engine.vsAI ? 'VS IA' : '2 JOUEURS';
-  document.getElementById('p2-name').textContent = engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2';
+  syncModeButtons();
+  savePrefs();
   if (meta) {
     meta.activeStakePaid = false;
     meta.luckyShot.active = false;
@@ -1357,8 +1480,12 @@ document.getElementById('btn-mode').addEventListener('click', (e) => {
   engine.resetGame();
 });
 
-document.getElementById('btn-restart').addEventListener('click', () => {
+document.getElementById('btn-restart').addEventListener('click', (e) => {
   const wasGameOver = engine.state === 'GAME_OVER';
+  if (!wasGameOver && !confirmAbandonIfNeeded('Recommencer')) {
+    e.stopImmediatePropagation();
+    return;
+  }
   prepareArenaStakeForRematch(wasGameOver);
   aiPlan = null;
   strikeAnim = null;
@@ -1430,13 +1557,13 @@ function updateHUD() {
     && engine.calledPocket === null;
 
   if (engine.state === 'ERROR') status.textContent = `Erreur : ${engine.errorReason || 'État bloqué'}`;
-  else if (engine.state === 'BALL_IN_HAND') status.textContent = `Bille en main — ${pName}${shotsTag}`;
+  else if (engine.state === 'BALL_IN_HAND') status.textContent = `Bille en main${engine.ballInHandZone === 'kitchen' ? ' (derrière la ligne)' : ''} — ${pName}${shotsTag}`;
   else if (needPocketCall) status.textContent = `🎯 Bille 8 : cliquez une poche (${pName})`;
   else if (engine.isBreakShot) status.textContent = `Casse — À ${pName}`;
   else status.textContent = `Tour de ${pName}${shotsTag}`;
 
   if (engine.state === 'GAME_OVER') {
-    const winName = engine.winner === 1 ? 'Joueur 1' : (engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2');
+    const winName = engine.winner === 1 ? (profile.data.username || 'Joueur 1') : (engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2');
     document.getElementById('winner-title').textContent = `${winName} gagne !`;
     document.getElementById('winner-reason').textContent = engine.winReason;
     const modal = document.getElementById('gameover-modal');
@@ -1826,7 +1953,7 @@ function loop(now) {
   rafId = null;
   if (isBackgroundPaused || isUserPaused) return;
 
-  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  const dt = Math.min((now - lastTime) / 1000, 0.1);
   lastTime = now;
 
   if (fineAimDir !== 0 && engine.state === 'AIMING' && !strikeAnim && !(engine.vsAI && engine.currentPlayer === 2)) {
@@ -1844,7 +1971,7 @@ function loop(now) {
       if (aiPlan.timer <= 0) {
         const plan = aiPlan;
         aiPlan = null;
-        triggerSmoothStrike(plan.targetAngle, plan.power, 0, 0, plan.gameId);
+        triggerSmoothStrike(plan.targetAngle, plan.power, plan.spinX || 0, plan.spinY || 0, plan.gameId);
       }
     }
   } else if (engine.state === 'AIMING' && !strikeAnim) {
@@ -1863,8 +1990,8 @@ function loop(now) {
         const s = strikeAnim;
         strikeAnim = null;
         if (s.gameId === engine.gameId) {
-          const isPlayer1Shot = engine.currentPlayer === 1;
-          const cueStats = isPlayer1Shot ? profile.getActiveCue() : null;
+          const isAIShot = engine.vsAI && engine.currentPlayer === 2;
+          const cueStats = isAIShot ? null : getPlayerCue(engine.currentPlayer);
           engine.shoot(s.angle, s.power, s.spinX, s.spinY, cueStats);
         }
       }
@@ -1876,7 +2003,8 @@ function loop(now) {
     && !strikeAnim
     && !(engine.vsAI && engine.currentPlayer === 2)
     && !(meta && meta.luckyShot.active)
-    && !isAnyModalOpen();
+    && !isAnyModalOpen()
+    && !isVsOverlayVisible();
   if (isHumanTurn) {
     shotClock = Math.max(0, shotClock - dt);
     const secLeft = Math.ceil(shotClock);
@@ -1884,7 +2012,7 @@ function loop(now) {
       lastClockBeepSec = secLeft;
       audio.playChime([880]);
     }
-    const clockMax = getCueClockMax();
+    const clockMax = getCueClockMax(engine.currentPlayer);
     const pct = Math.max(0, (shotClock / clockMax) * 100);
     if (p1TimerEl) {
       p1TimerEl.style.width = engine.currentPlayer === 1 ? `${pct}%` : '0%';
@@ -1920,6 +2048,21 @@ function loop(now) {
   }
 
   ctx.drawImage(tableCache, 0, 0);
+  if (engine.state === 'BALL_IN_HAND' && engine.ballInHandZone === 'kitchen') {
+    // Zone autorisée pour la bille en main (derrière la ligne de tête)
+    const { PAD, TABLE_H } = POOL_CONFIG;
+    ctx.save();
+    ctx.fillStyle = 'rgba(52, 211, 153, 0.10)';
+    ctx.fillRect(PAD, PAD, HEAD_STRING_X, TABLE_H);
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.75)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([8, 6]);
+    ctx.beginPath();
+    ctx.moveTo(PAD + HEAD_STRING_X, PAD);
+    ctx.lineTo(PAD + HEAD_STRING_X, PAD + TABLE_H);
+    ctx.stroke();
+    ctx.restore();
+  }
   if (meta) meta.drawLuckyShotTarget(ctx);
   drawCalledPockets(now);
 
@@ -2105,7 +2248,7 @@ if (meta) {
             showToast(`🎱 Canne équipée : ${s.name}`);
           });
         } else {
-          btn.textContent = `🔒 ${s.minScore} pts`;
+          btn.textContent = `🔒 ${s.minScore} pts ou niv. ${s.minLevel}`;
           btn.disabled = true;
         }
 
@@ -2163,6 +2306,7 @@ if (meta) {
       btn.disabled = !canAfford;
       btn.addEventListener('click', () => {
         if (profile.data.coins < t.entryFee) return;
+        if (!confirmAbandonIfNeeded('Changer d’arène')) return;
         profile.data.coins -= t.entryFee;
         profile.save();
         meta.activeTable = t;
@@ -2172,10 +2316,8 @@ if (meta) {
         engine.ruleMode = t.ruleMode;
         engine.aiDifficulty = t.aiDifficulty;
         engine.vsAI = true;
-        document.getElementById('btn-mode').textContent = 'VS IA';
-        document.getElementById('btn-style').textContent = gameStyle === 'uk' ? 'Rouge/Jaune' : 'US 8-Ball';
-        document.getElementById('btn-diff').textContent = `IA: ${DIFF_LABELS[t.aiDifficulty]}`;
-        document.getElementById('p2-name').textContent = `IA ${DIFF_LABELS[t.aiDifficulty]}`;
+        syncModeButtons();
+        savePrefs();
         buildTableCache();
         aiPlan = null;
         strikeAnim = null;
@@ -2217,6 +2359,11 @@ if (meta) {
     document.getElementById('btn-do-spin').disabled = true;
 
     const segIdx = meta.pickWeightedSegment();
+    // Gain attribué et sauvegardé dès le clic : recharger la page pendant l'animation ne permet pas de relancer
+    const won = SPIN_SEGMENTS[segIdx];
+    profile.data.lastSpinAt = Date.now();
+    if (won.lucky > 0) profile.data.freeLuckyShots = (profile.data.freeLuckyShots || 0) + won.lucky;
+    profile.addRewards(won.xp, won.coins);
     const n = SPIN_SEGMENTS.length;
     const slice = (Math.PI * 2) / n;
     // La flèche est en haut (-Math.PI / 2)
@@ -2236,10 +2383,6 @@ if (meta) {
         requestAnimationFrame(animWheel);
       } else {
         meta.spinState.spinning = false;
-        const won = SPIN_SEGMENTS[segIdx];
-        profile.data.lastSpinAt = Date.now();
-        if (won.lucky > 0) profile.data.freeLuckyShots = (profile.data.freeLuckyShots || 0) + won.lucky;
-        profile.addRewards(won.xp, won.coins);
         audio.playChime([523.25, 659.25, 783.99, 1046.5]);
         document.getElementById('spin-status').textContent = `🎉 Gagné : ${won.label} !`;
         updateHUD();
@@ -2250,14 +2393,21 @@ if (meta) {
 
   // D. LUCKY SHOT
   document.getElementById('btn-lucky')?.addEventListener('click', () => {
+    if (meta.luckyShot.active) {
+      showToast('🎯 Lucky Shot déjà en cours : tirez !');
+      return;
+    }
     if (!meta.canPlayLuckyShot(profile)) {
       showToast(`🎯 Lucky Shot disponible dans ${meta.formatRemainingTime(profile.data.lastLuckyShotAt)}`);
       return;
     }
+    if (!confirmAbandonIfNeeded('Lancer un Lucky Shot')) return;
     aiPlan = null;
     strikeAnim = null;
     if (isUserPaused) setUserPaused(false);
-    meta.setupLuckyShot(engine);
+    meta.activeStakePaid = false;
+    meta.setupLuckyShot(engine, profile);
+    syncModeButtons();
     showToast('🎯 LUCKY SHOT : 1 coup pour placer la bille au centre !');
     updateHUD();
   });
@@ -2461,6 +2611,7 @@ if (meta) {
   document.getElementById('btn-close-shop')?.addEventListener('click', () => toggleModal('shop-modal', false));
 }
 
+applySavedPrefs();
 updateHUD();
 startLoop();
 }

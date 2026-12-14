@@ -22,10 +22,16 @@ const POOL_CONFIG = {
   MAX_SHOT_SPEED: 31
 };
 
+// Part de l'effet latéral conservée après chaque contact de bande (l'effet se consomme sur la bande)
+const SIDE_SPIN_RAIL_KEEP = 0.35;
+// Ligne de tête (« baulk line ») : distance depuis la bande de tête, en px de table
+const HEAD_STRING_X = 250;
+
 const POOL_RULES = {
   standard: 'WPA_8BALL',
   requireRailAfterContact: true,
   breakMinObjectBallsRail: 4,
+  requirePocketCall: true,
   eightOnBreakClean: 'respot_keep_turn',
   eightOnBreakFoul: 'respot_foul',
   xpPerValidPot: 25,
@@ -142,6 +148,9 @@ class PoolEngine {
     this.lastPottedPos = null;
     this.calledPocket = null;
     this.eightPottedPocketIdx = null;
+    // Zone de bille en main : 'anywhere' (partout) ou 'kitchen' (derrière la ligne de tête)
+    this.ballInHandZone = 'anywhere';
+    this.aiHasBallInHand = false;
 
     const { PAD, TABLE_H } = POOL_CONFIG;
     this.cueBall = this._createBall(0, PAD + 250, PAD + TABLE_H / 2);
@@ -216,7 +225,24 @@ class PoolEngine {
     }
     if (pocketIdx >= 0 && pocketIdx < this.pockets.length) {
       this.calledPocket = pocketIdx;
-      this._emit('stateChange');
+      // Événement dédié : ne doit PAS être confondu avec un changement de tour (chrono)
+      this._emit('pocketCalled', { pocketIdx });
+    }
+  }
+
+  needsPocketCall(player = this.currentPlayer) {
+    return POOL_RULES.requirePocketCall && this.isOnEightBall(player) && this.calledPocket === null;
+  }
+
+  // Donne la bille en main à l'adversaire (humain : BALL_IN_HAND ; IA : placement automatique optimisé)
+  _giveBallInHand(zone = 'anywhere') {
+    this.ballInHandZone = zone;
+    if (this.vsAI && this.currentPlayer === 2) {
+      this.aiHasBallInHand = true;
+      this.state = 'AIMING';
+    } else {
+      this.aiHasBallInHand = false;
+      this.state = 'BALL_IN_HAND';
     }
   }
 
@@ -226,8 +252,15 @@ class PoolEngine {
     const opp = p === 1 ? 2 : 1;
     this.comboCount = 0;
     this.currentPlayer = opp;
+    this.calledPocket = null;
     this.shotsRemaining = this.ruleMode === 'uk' ? 2 : 1;
-    this.state = (this.vsAI && this.currentPlayer === 2) ? 'AIMING' : 'BALL_IN_HAND';
+    if (this.ruleMode === 'uk') {
+      // Rouge/Jaune : comme toute faute sans blanche empochée -> 2 coups depuis la position actuelle
+      this.aiHasBallInHand = false;
+      this.state = 'AIMING';
+    } else {
+      this._giveBallInHand('anywhere');
+    }
     this._emit('foul', {
       reason: 'Temps écoulé !',
       twoShots: this.ruleMode === 'uk',
@@ -240,7 +273,12 @@ class PoolEngine {
   }
 
   shoot(angle, power, spinX = 0, spinY = 0, cueStats = null) {
-    if (this.state !== 'AIMING') return;
+    if (this.state !== 'AIMING') return false;
+    if (this.needsPocketCall()) {
+      this._emit('pocketCallRequired', { player: this.currentPlayer });
+      return false;
+    }
+    this.aiHasBallInHand = false;
     const clampedPower = Math.max(0.08, Math.min(1, power));
     const forceMult = (cueStats && typeof cueStats.forceMult === 'number') ? cueStats.forceMult : 1;
     const spinMult = (cueStats && typeof cueStats.spinMult === 'number') ? cueStats.spinMult : 1;
@@ -271,6 +309,7 @@ class PoolEngine {
       isBreak: this.isBreakShot
     });
     this._emit('stateChange');
+    return true;
   }
 
   update(deltaSeconds) {
@@ -284,7 +323,8 @@ class PoolEngine {
 
     if (this.state !== 'MOVING') return;
 
-    this.accumulator += Math.min(deltaSeconds, 0.05);
+    // Jusqu'à 0,1 s rattrapées par frame : pas de ralenti tant que le FPS reste >= 10
+    this.accumulator += Math.min(deltaSeconds, 0.1);
     const fixed = POOL_CONFIG.FIXED_DT;
 
     while (this.accumulator >= fixed) {
@@ -446,12 +486,14 @@ class PoolEngine {
         impactSpeed = Math.abs(b.vx);
         b.vx = Math.abs(b.vx) * RESTITUTION_RAIL;
         b.vy += b.spinX * 0.35;
+        b.spinX *= SIDE_SPIN_RAIL_KEEP;
         hit = true;
       } else if (b.x > maxX) {
         b.x = maxX;
         impactSpeed = Math.abs(b.vx);
         b.vx = -Math.abs(b.vx) * RESTITUTION_RAIL;
         b.vy -= b.spinX * 0.35;
+        b.spinX *= SIDE_SPIN_RAIL_KEEP;
         hit = true;
       }
 
@@ -460,12 +502,14 @@ class PoolEngine {
         impactSpeed = Math.max(impactSpeed, Math.abs(b.vy));
         b.vy = Math.abs(b.vy) * RESTITUTION_RAIL;
         b.vx -= b.spinX * 0.35;
+        b.spinX *= SIDE_SPIN_RAIL_KEEP;
         hit = true;
       } else if (b.y > maxY) {
         b.y = maxY;
         impactSpeed = Math.max(impactSpeed, Math.abs(b.vy));
         b.vy = -Math.abs(b.vy) * RESTITUTION_RAIL;
         b.vx += b.spinX * 0.35;
+        b.spinX *= SIDE_SPIN_RAIL_KEEP;
         hit = true;
       }
     }
@@ -542,6 +586,9 @@ class PoolEngine {
       cueBall.vy -= cueDirY * cueBall.spinY * 0.65;
       cueBall.spinY *= 0.2;
     }
+    // L'effet latéral de la blanche est en partie absorbé par le choc avec une bille
+    if (a.num === 0) a.spinX *= 0.6;
+    else if (b.num === 0) b.spinX *= 0.6;
 
     this._emit('ballHit', {
       x: (a.x + b.x) * 0.5,
@@ -666,7 +713,7 @@ class PoolEngine {
         const eightBall = this.balls.find(b => b.num === 8);
         const respotRes = this.respotBall(eightBall);
         this.isBreakShot = false;
-    this.calledPocket = null;
+        this.calledPocket = null;
 
         if (!respotRes.ok) {
           this._enterErrorState('RESPOT_EIGHT_FAILED', 'Impossible de replacer la bille 8 : aucune position libre.');
@@ -692,8 +739,10 @@ class PoolEngine {
           return;
         }
         this.cueBall.potted = false;
-        this.state = (this.vsAI && this.currentPlayer === 2) ? 'AIMING' : 'BALL_IN_HAND';
-        this._emit('foul', { reason: 'Faute : blanche et 8 empochées à la casse (8 replacée).' });
+        this.shotsRemaining = this.ruleMode === 'uk' ? 2 : 1;
+        // Blanche empochée à la casse : bille en main derrière la ligne de tête
+        this._giveBallInHand('kitchen');
+        this._emit('foul', { reason: 'Faute : blanche et 8 empochées à la casse (8 replacée).', twoShots: this.ruleMode === 'uk', cuePotted: true });
         this._emit('stateChange');
         if (this.vsAI && this.currentPlayer === 2 && this.state === 'AIMING') {
           this.scheduleAITurn(600);
@@ -703,7 +752,9 @@ class PoolEngine {
 
       // Scénarios 3 & 4 : bille 8 en jeu normal
       const canShootEight = myGroup !== null && remainingBeforeShot === 0;
-      const wrongCalledPocket = (this.calledPocket !== null && this.eightPottedPocketIdx !== null && this.eightPottedPocketIdx !== this.calledPocket);
+      const calledIdx = this.calledPocket;
+      const noCall = POOL_RULES.requirePocketCall && calledIdx === null;
+      const wrongCalledPocket = noCall || (calledIdx !== null && this.eightPottedPocketIdx !== null && this.eightPottedPocketIdx !== calledIdx);
       this.calledPocket = null;
       if (foul || cuePotted || !canShootEight || wrongCalledPocket) {
         this.winner = opp;
@@ -711,7 +762,9 @@ class PoolEngine {
           ? 'Faute : la blanche et la 8 sont empochées.'
           : (!canShootEight
             ? 'La bille 8 a été empochée trop tôt.'
-            : (wrongCalledPocket ? 'La bille 8 n’est pas tombée dans la poche annoncée !' : 'Faute sur la bille 8.'));
+            : (noCall
+              ? 'Bille 8 empochée sans poche annoncée !'
+              : (wrongCalledPocket ? 'La bille 8 n’est pas tombée dans la poche annoncée !' : 'Faute sur la bille 8.')));
       } else {
         this.winner = p;
         this.winReason = 'Bille 8 empochée proprement !';
@@ -783,21 +836,27 @@ class PoolEngine {
             return;
           }
           this.cueBall.potted = false;
-          this.state = (this.vsAI && this.currentPlayer === 2) ? 'AIMING' : 'BALL_IN_HAND';
+          // Règle Rouge/Jaune : bille en main dans la zone de tête (« baulk »)
+          this._giveBallInHand('kitchen');
         } else {
+          this.aiHasBallInHand = false;
           this.state = 'AIMING';
         }
         this._emit('foul', { reason: foulReason, twoShots: true, cuePotted });
       } else {
         this.shotsRemaining = 1;
-        const cuePlaced = this.placeCueBallAuto();
-        if (!cuePlaced.ok) {
-          this.cueBall.potted = true;
-          this._enterErrorState('PLACE_CUE_FAILED', 'Impossible de replacer la bille blanche : aucune position libre.');
-          return;
+        // WPA : bille en main partout, sauf blanche empochée à la casse (derrière la ligne de tête)
+        const zone = (wasBreak && cuePotted) ? 'kitchen' : 'anywhere';
+        if (cuePotted || (zone === 'kitchen' && !this.isInKitchen(this.cueBall.x))) {
+          const cuePlaced = this.placeCueBallAuto();
+          if (!cuePlaced.ok) {
+            this.cueBall.potted = true;
+            this._enterErrorState('PLACE_CUE_FAILED', 'Impossible de replacer la bille blanche : aucune position libre.');
+            return;
+          }
         }
         this.cueBall.potted = false;
-        this.state = (this.vsAI && this.currentPlayer === 2) ? 'AIMING' : 'BALL_IN_HAND';
+        this._giveBallInHand(zone);
         this._emit('foul', { reason: foulReason, twoShots: false, cuePotted });
       }
     } else {
@@ -821,6 +880,7 @@ class PoolEngine {
           this.currentPlayer = opp;
         }
       }
+      this.aiHasBallInHand = false;
       this.state = 'AIMING';
     }
 
@@ -831,7 +891,12 @@ class PoolEngine {
     }
   }
 
-  isValidCuePos(x, y) {
+  isInKitchen(x) {
+    return x <= POOL_CONFIG.PAD + HEAD_STRING_X - POOL_CONFIG.BALL_R * 0.5;
+  }
+
+  isValidCuePos(x, y, zone = (this.state === 'BALL_IN_HAND' || this.aiHasBallInHand) ? this.ballInHandZone : 'anywhere') {
+    if (zone === 'kitchen' && !this.isInKitchen(x)) return false;
     return this._isValidBallPos(x, y, 0);
   }
 
@@ -844,7 +909,7 @@ class PoolEngine {
       { x: PAD + 180, y: PAD + TABLE_H / 2 }
     ];
     for (const c of candidates) {
-      if (this.isValidCuePos(c.x, c.y)) {
+      if (this.isValidCuePos(c.x, c.y, 'anywhere')) {
         this.cueBall.x = c.x;
         this.cueBall.y = c.y;
         return { ok: true, x: c.x, y: c.y };
@@ -855,7 +920,7 @@ class PoolEngine {
     const step = BALL_R;
     for (let x = PAD + BALL_R + 4; x <= PAD + TABLE_W - BALL_R - 4; x += step) {
       for (let y = PAD + BALL_R + 4; y <= PAD + TABLE_H - BALL_R - 4; y += step) {
-        if (this.isValidCuePos(x, y)) {
+        if (this.isValidCuePos(x, y, 'anywhere')) {
           this.cueBall.x = x;
           this.cueBall.y = y;
           return { ok: true, x, y };
@@ -952,35 +1017,38 @@ class PoolEngine {
     return true;
   }
 
-  playAITurn(expectedGameId = this.gameId) {
-    if (expectedGameId !== this.gameId || this.paused || this.state !== 'AIMING' || this.currentPlayer !== 2) return;
+  // --- IA ---------------------------------------------------------------
 
-    const noiseMap = { easy: 0.052, pro: 0.016, master: 0.004 };
-    const aimNoise = noiseMap[this.aiDifficulty] ?? 0.016;
-
-    // Casse puissante si l'IA casse
-    if (this.isBreakShot) {
-      const headBall = this.balls.find(b => b.num === 1 && !b.potted);
-      const breakAngle = headBall
-        ? Math.atan2(headBall.y - this.cueBall.y, headBall.x - this.cueBall.x) + (Math.random() - 0.5) * 0.025
-        : 0;
-      this._emit('aiShotReady', { angle: breakAngle, power: 0.94, gameId: this.gameId });
-      return;
-    }
-
+  _aiTargetBalls() {
     const myGroup = this.groups[2];
     const onEight = myGroup !== null && this.getRemainingCount(myGroup) === 0;
-    const targetBalls = this.balls.filter(b => {
+    return this.balls.filter(b => {
       if (b.num === 0 || b.potted) return false;
       if (myGroup === null) return b.num !== 8;
       if (onEight) return b.num === 8;
       return this.getBallGroup(b.num) === myGroup;
     });
+  }
 
-    let bestShot = null;
-    let bestScore = -Infinity;
-    let bestPocketIdx = null;
+  // Le trajet de la blanche après impact (selon l'effet) file-t-il vers une poche ?
+  _aiScratchRisk(fromX, fromY, dirX, dirY) {
+    const len = Math.hypot(dirX, dirY);
+    if (len < 0.15) return false;
+    const ux = dirX / len;
+    const uy = dirY / len;
+    for (const sp of this.pockets) {
+      const vx = sp.x - fromX;
+      const vy = sp.y - fromY;
+      const vLen = Math.hypot(vx, vy);
+      if (vLen > 1 && vLen < 420 && (vx / vLen) * ux + (vy / vLen) * uy > 0.96) return true;
+    }
+    return false;
+  }
 
+  // Meilleur coup empochable depuis la position actuelle de la blanche (null si aucun)
+  _aiFindBestPot(targetBalls, useSpin) {
+    const { BALL_R, CANVAS_W, CANVAS_H } = POOL_CONFIG;
+    let best = null;
     for (const tb of targetBalls) {
       for (let pIdx = 0; pIdx < this.pockets.length; pIdx++) {
         const p = this.pockets[pIdx];
@@ -991,77 +1059,197 @@ class PoolEngine {
         const ux = toPocketX / distPocket;
         const uy = toPocketY / distPocket;
 
-        const ghostX = tb.x - ux * (POOL_CONFIG.BALL_R * 2);
-        const ghostY = tb.y - uy * (POOL_CONFIG.BALL_R * 2);
-
+        const ghostX = tb.x - ux * (BALL_R * 2);
+        const ghostY = tb.y - uy * (BALL_R * 2);
         const toGhostX = ghostX - this.cueBall.x;
         const toGhostY = ghostY - this.cueBall.y;
         const distCue = Math.hypot(toGhostX, toGhostY);
         if (distCue < 1) continue;
         const angle = Math.atan2(toGhostY, toGhostX);
+        const ax = toGhostX / distCue;
+        const ay = toGhostY / distCue;
 
-        const cutQuality = (toGhostX / distCue) * ux + (toGhostY / distCue) * uy;
+        const cutQuality = ax * ux + ay * uy;
         if (cutQuality < 0.25) continue;
 
         const ray = this.computeAimRay(angle);
         if (!ray.hitBall || ray.hitBall.num !== tb.num) continue;
         if (!this._isPathClear(tb.x, tb.y, p.x, p.y, [0, tb.num])) continue;
 
-        // Pénalité anti-scratch si la déflexion de la blanche vise directement une poche
-        let scratchPenalty = 0;
-        if (ray.cueDeflect) {
-          const dLen = Math.hypot(ray.cueDeflect.x, ray.cueDeflect.y);
-          if (dLen > 0.15) {
-            const dux = ray.cueDeflect.x / dLen;
-            const duy = ray.cueDeflect.y / dLen;
-            for (const sp of this.pockets) {
-              const vx = sp.x - ray.endX;
-              const vy = sp.y - ray.endY;
-              const vLen = Math.hypot(vx, vy);
-              if (vLen > 1 && vLen < 420 && (vx / vLen) * dux + (vy / vLen) * duy > 0.96) {
-                scratchPenalty = 75;
-                break;
-              }
-            }
+        const power = Math.min(0.88, Math.max(0.32, (distCue + distPocket) / 900));
+        // Effet : 0 = coup sec, > 0 = rétro, < 0 = coulé (convention du pad d'effet)
+        const spinOptions = useSpin ? [0, 0.45, -0.45] : [0];
+        for (const spinY of spinOptions) {
+          const defl = ray.cueDeflect || { x: 0, y: 0 };
+          const dirX = defl.x - ax * spinY * 1.2;
+          const dirY = defl.y - ay * spinY * 1.2;
+          const scratch = this._aiScratchRisk(ray.endX, ray.endY, dirX, dirY);
+          // Position : on préfère que la blanche finisse vers le centre de la table
+          const travel = 60 + power * 220;
+          const dLen = Math.hypot(dirX, dirY) || 1;
+          const endX = ray.endX + (dirX / dLen) * travel * Math.min(1, dLen);
+          const endY = ray.endY + (dirY / dLen) * travel * Math.min(1, dLen);
+          const centerDist = Math.hypot(endX - CANVAS_W / 2, endY - CANVAS_H / 2);
+          const score = cutQuality * 120 - distPocket * 0.08 - distCue * 0.05
+            - (scratch ? 75 : 0) - centerDist * 0.02 - Math.abs(spinY) * 4;
+          if (!best || score > best.score) {
+            best = { score, angle, power, spinY, pocketIdx: pIdx, target: tb };
           }
         }
+      }
+    }
+    return best;
+  }
 
-        const score = cutQuality * 120 - distPocket * 0.08 - distCue * 0.05 - scratchPenalty;
-        if (score > bestScore) {
-          bestScore = score;
-          bestPocketIdx = pIdx;
-          bestShot = {
-            angle: angle + (Math.random() - 0.5) * aimNoise,
-            power: Math.min(0.88, Math.max(0.32, (distCue + distPocket) / 900))
-          };
+  // Bille en main : l'IA cherche la meilleure position de la blanche (grille sur la zone autorisée)
+  _aiPlaceCueBallInHand(targetBalls) {
+    const { PAD, TABLE_W, TABLE_H, BALL_R } = POOL_CONFIG;
+    const origX = this.cueBall.x;
+    const origY = this.cueBall.y;
+    const zone = this.ballInHandZone;
+    let bestPos = null;
+    let bestScore = -Infinity;
+    const step = 34;
+    for (let x = PAD + BALL_R + 6; x <= PAD + TABLE_W - BALL_R - 6; x += step) {
+      for (let y = PAD + BALL_R + 6; y <= PAD + TABLE_H - BALL_R - 6; y += step) {
+        if (!this.isValidCuePos(x, y, zone)) continue;
+        this.cueBall.x = x;
+        this.cueBall.y = y;
+        const shot = this._aiFindBestPot(targetBalls, false);
+        if (shot && shot.score > bestScore) {
+          bestScore = shot.score;
+          bestPos = { x, y };
         }
       }
     }
+    if (bestPos) {
+      this.cueBall.x = bestPos.x;
+      this.cueBall.y = bestPos.y;
+    } else {
+      this.cueBall.x = origX;
+      this.cueBall.y = origY;
+      if (!this.isValidCuePos(origX, origY, zone)) this.placeCueBallAuto();
+    }
+  }
 
-    // Repli intelligent : choisir une bille cible directement atteignable pour éviter une faute
-    if (!bestShot && targetBalls.length > 0) {
-      let safeTarget = targetBalls[0];
-      for (const tb of targetBalls) {
-        const ang = Math.atan2(tb.y - this.cueBall.y, tb.x - this.cueBall.x);
-        const ray = this.computeAimRay(ang);
-        if (ray.hitBall && ray.hitBall.num === tb.num) {
-          safeTarget = tb;
-          break;
+  // Aucun coup empochable : coup de sécurité direct, sinon coup par la bande (« kick »)
+  _aiFindSafety(targetBalls) {
+    const { PAD, TABLE_W, TABLE_H, BALL_R } = POOL_CONFIG;
+    let best = null;
+    for (const tb of targetBalls) {
+      const angle = Math.atan2(tb.y - this.cueBall.y, tb.x - this.cueBall.x);
+      const ray = this.computeAimRay(angle);
+      if (!ray.hitBall || ray.hitBall.num !== tb.num) continue;
+      const dist = Math.hypot(tb.x - this.cueBall.x, tb.y - this.cueBall.y);
+      const railDist = Math.min(tb.x - PAD, PAD + TABLE_W - tb.x, tb.y - PAD, PAD + TABLE_H - tb.y);
+      const score = -railDist - dist * 0.15;
+      if (!best || score > best.score) {
+        best = { score, angle, power: Math.min(0.62, Math.max(0.3, 0.22 + dist / 900 + railDist / 1100)), spinY: 0, target: tb };
+      }
+    }
+    if (best) return best;
+
+    // Coup par une bande : image miroir de la bille cible par rapport à chaque bande
+    const minX = PAD + BALL_R, maxX = PAD + TABLE_W - BALL_R;
+    const minY = PAD + BALL_R, maxY = PAD + TABLE_H - BALL_R;
+    for (const tb of targetBalls) {
+      const mirrors = [
+        { x: 2 * minX - tb.x, y: tb.y },
+        { x: 2 * maxX - tb.x, y: tb.y },
+        { x: tb.x, y: 2 * minY - tb.y },
+        { x: tb.x, y: 2 * maxY - tb.y }
+      ];
+      for (const m of mirrors) {
+        const angle = Math.atan2(m.y - this.cueBall.y, m.x - this.cueBall.x);
+        const ray = this.computeAimRay(angle);
+        if (ray.hitBall) continue;
+        if (!this._isPathClear(ray.endX, ray.endY, tb.x, tb.y, [0, tb.num])) continue;
+        const len = Math.hypot(m.x - this.cueBall.x, m.y - this.cueBall.y);
+        const score = -len;
+        if (!best || score > best.score) {
+          best = { score, angle, power: Math.min(0.85, Math.max(0.45, len / 1100 + 0.3)), spinY: 0, target: tb, kick: true };
         }
       }
-      bestShot = {
-        angle: Math.atan2(safeTarget.y - this.cueBall.y, safeTarget.x - this.cueBall.x) + (Math.random() - 0.5) * aimNoise,
-        power: 0.58
-      };
+    }
+    return best;
+  }
+
+  // Poche la plus naturelle pour la bille 8 depuis la blanche (utilisée si l'IA n'a pas de coup propre)
+  _aiNaturalPocketFor(ball) {
+    const dx = ball.x - this.cueBall.x;
+    const dy = ball.y - this.cueBall.y;
+    const d = Math.hypot(dx, dy) || 1;
+    let bestIdx = 0;
+    let bestDot = -Infinity;
+    for (let i = 0; i < this.pockets.length; i++) {
+      const p = this.pockets[i];
+      const px = p.x - ball.x;
+      const py = p.y - ball.y;
+      const pd = Math.hypot(px, py) || 1;
+      const dot = (dx / d) * (px / pd) + (dy / d) * (py / pd);
+      if (dot > bestDot) {
+        bestDot = dot;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  }
+
+  playAITurn(expectedGameId = this.gameId) {
+    if (expectedGameId !== this.gameId || this.paused || this.state !== 'AIMING' || this.currentPlayer !== 2) return;
+
+    const noiseMap = { easy: 0.052, pro: 0.016, master: 0.004 };
+    const aimNoise = noiseMap[this.aiDifficulty] ?? 0.016;
+    const smart = this.aiDifficulty !== 'easy';
+
+    // Casse puissante si l'IA casse
+    if (this.isBreakShot) {
+      const headBall = this.balls.find(b => b.num === 1 && !b.potted);
+      const breakAngle = headBall
+        ? Math.atan2(headBall.y - this.cueBall.y, headBall.x - this.cueBall.x) + (Math.random() - 0.5) * 0.025
+        : 0;
+      this._emit('aiShotReady', { angle: breakAngle, power: 0.94, spinX: 0, spinY: 0, gameId: this.gameId });
+      return;
     }
 
-    if (onEight && bestPocketIdx !== null) {
-      this.calledPocket = bestPocketIdx;
+    const targetBalls = this._aiTargetBalls();
+    const onEight = this.isOnEightBall(2);
+
+    // Bille en main : placement optimisé (Pro / Maître) ; Débutant garde le placement par défaut
+    if (this.aiHasBallInHand) {
+      if (smart) this._aiPlaceCueBallInHand(targetBalls);
+      this.aiHasBallInHand = false;
       this._emit('stateChange');
     }
 
-    if (bestShot && expectedGameId === this.gameId && !this.paused) {
-      this._emit('aiShotReady', { ...bestShot, gameId: this.gameId });
+    let shot = this._aiFindBestPot(targetBalls, smart);
+    let pocketIdx = shot ? shot.pocketIdx : null;
+
+    if (!shot && targetBalls.length > 0) {
+      shot = this._aiFindSafety(targetBalls);
+      if (!shot) {
+        const t = targetBalls[0];
+        shot = { angle: Math.atan2(t.y - this.cueBall.y, t.x - this.cueBall.x), power: 0.58, spinY: 0, target: t };
+      }
+    }
+
+    if (onEight) {
+      if (pocketIdx === null) {
+        const eight = this.balls.find(b => b.num === 8 && !b.potted);
+        pocketIdx = eight ? this._aiNaturalPocketFor(eight) : 0;
+      }
+      this.calledPocket = pocketIdx;
+      this._emit('pocketCalled', { pocketIdx, player: 2 });
+    }
+
+    if (shot && expectedGameId === this.gameId && !this.paused) {
+      this._emit('aiShotReady', {
+        angle: shot.angle + (Math.random() - 0.5) * aimNoise,
+        power: shot.power,
+        spinX: 0,
+        spinY: shot.spinY || 0,
+        gameId: this.gameId
+      });
     }
   }
 

@@ -68,6 +68,7 @@
       return __origResetGame.apply(this, args);
     };
   </script>
+  <script src="../meta.js"></script>
   <script src="../app.js"></script>
   <script>
     // Restauration immédiate du prototype et mise en pause de la boucle de rendu de la fixture
@@ -380,6 +381,7 @@
       const b8 = eng.balls.find(b => b.num === 8);
       b8.x = p.x - 38; b8.y = p.y + 38;
       eng.cueBall.x = b8.x - 55; eng.cueBall.y = b8.y + 55;
+      eng.setCalledPocket(2);
       eng.shoot(Math.atan2(b8.y - eng.cueBall.y, b8.x - eng.cueBall.x), 0.38, 0, 0);
       stepUntilStopped(eng, 400);
       assert(eng.state === 'GAME_OVER' && eng.winner === 1 && goEvt && goEvt.winner === 1, `Victoire J1 attendue (state=${eng.state}, winner=${eng.winner})`);
@@ -508,8 +510,8 @@
       const dupTurn = rm.handleGoodTurn(lastGoodPayload);
       assert(dupTurn.awarded === false && prof.data.xp === 25, 'Double goodTurn doit être bloqué');
 
-      const go1 = rm.handleGameOver({ winner: 1, gameId: eng.gameId, vsAI: false, aiDifficulty: 'pro' });
-      const go2 = rm.handleGameOver({ winner: 1, gameId: eng.gameId, vsAI: false, aiDifficulty: 'pro' });
+      const go1 = rm.handleGameOver({ winner: 1, gameId: eng.gameId, vsAI: true, aiDifficulty: 'pro' });
+      const go2 = rm.handleGameOver({ winner: 1, gameId: eng.gameId, vsAI: true, aiDifficulty: 'pro' });
       assert(go1.awarded === true && go2.awarded === false && prof.data.wins === 1, 'Double gameOver doit être bloqué');
       return 'Empoche valide (+25 XP/+10 coins), doublons goodTurn & gameOver bloqués';
     });
@@ -590,7 +592,8 @@
       // Vérifier que la mise en pause du fixture est bien active et ne compromet pas l'intégration
       assert(eng.paused === true, 'La fixture app.js doit être en pause pour isoler la boucle de rendu');
 
-      eng.vsAI = false;
+      eng.vsAI = true;
+      eng.aiDifficulty = 'pro';
       eng.isBreakShot = false;
       eng.groups = { 1: 'solids', 2: 'stripes' };
       clearTableExcept(eng, [0, 8, 9]);
@@ -599,6 +602,7 @@
       const b8 = eng.balls.find(b => b.num === 8);
       b8.x = p.x - 38; b8.y = p.y + 38;
       eng.cueBall.x = b8.x - 55; eng.cueBall.y = b8.y + 55;
+      eng.setCalledPocket(2);
       eng.shoot(Math.atan2(b8.y - eng.cueBall.y, b8.x - eng.cueBall.x), 0.38, 0, 0);
       stepUntilStopped(eng, 400);
 
@@ -606,7 +610,7 @@
 
       // Cohérence entre PlayerProfile (persisté par app.js), HUD et récompenses affichées
       const persisted = JSON.parse(localStorage.getItem('pool_hd_profile_v2') || 'null');
-      assert(persisted && persisted.wins === 1 && persisted.xp === 80 && persisted.coins === 125, `Profil persisté incohérent : ${JSON.stringify(persisted)}`);
+      assert(persisted && persisted.wins === 1 && persisted.xp === 40 && persisted.level === 2 && persisted.coins === 260, `Profil persisté incohérent : ${JSON.stringify(persisted)}`);
 
       const coinsUI = document.getElementById('p1-coins').textContent;
       const levelUI = document.getElementById('p1-level').textContent;
@@ -615,9 +619,9 @@
 
       assert(coinsUI.includes(String(persisted.coins)), `HUD p1-coins (${coinsUI}) incohérent avec PlayerProfile (${persisted.coins})`);
       assert(levelUI === `N${persisted.level}`, `HUD p1-level (${levelUI}) incohérent avec PlayerProfile (N${persisted.level})`);
-      assert(rewardsUI.includes('+80 XP') && rewardsUI.includes('+25'), `HUD winner-rewards inattendu: "${rewardsUI}"`);
+      assert(rewardsUI.includes('+140 XP') && rewardsUI.includes('+60'), `HUD winner-rewards inattendu: "${rewardsUI}"`);
       assert(modalVisible === true, 'La modale gameover-modal doit être affichée');
-      return `Production app.js + PlayerProfile (wins=1, xp=80, coins=125) + HUD (${coinsUI}, ${levelUI}) cohérents`;
+      return `Production app.js + PlayerProfile (wins=1, N2, coins=260) + HUD (${coinsUI}, ${levelUI}) cohérents`;
     });
 
     // =========================================================================
@@ -639,6 +643,190 @@
         assert(a.potted === b.potted && Math.abs(a.x - b.x) < 1e-9 && Math.abs(a.y - b.y) < 1e-9, `Divergence bille ${a.num}`);
       }
       return '16 billes strictement identiques (< 1e-9) après 300 ticks';
+    });
+
+
+    // =========================================================================
+    // CORRECTIFS DÉC. 2026 : annonce de poche, chrono, économie, Lucky Shot, règles
+    // =========================================================================
+    function setupOnEight(eng) {
+      eng.vsAI = false;
+      eng.isBreakShot = false;
+      eng.groups = { 1: 'solids', 2: 'stripes' };
+      clearTableExcept(eng, [0, 8, 9]);
+      const p = eng.pockets[2];
+      const b8 = eng.balls.find(b => b.num === 8);
+      b8.x = p.x - 38; b8.y = p.y + 38;
+      eng.cueBall.x = b8.x - 55; eng.cueBall.y = b8.y + 55;
+      return Math.atan2(b8.y - eng.cueBall.y, b8.x - eng.cueBall.x);
+    }
+
+    runTest('T-FIX-1', 'Bille 8 : tir refusé tant qu’aucune poche n’est annoncée', () => {
+      let required = false;
+      const eng = new PoolEngine({ pocketCallRequired: () => { required = true; } });
+      const ang = setupOnEight(eng);
+      const res = eng.shoot(ang, 0.38, 0, 0);
+      assert(res === false && eng.state === 'AIMING' && required, `Tir sans annonce refusé attendu (res=${res}, state=${eng.state})`);
+      return 'shoot() refusé + événement pocketCallRequired';
+    });
+
+    runTest('T-FIX-2', 'Bille 8 empochée sans annonce (contournement) -> défaite', () => {
+      const eng = new PoolEngine();
+      setupOnEight(eng);
+      const b8 = eng.balls.find(b => b.num === 8);
+      b8.potted = true;
+      eng.turnPotted = [8];
+      eng.eightPottedPocketIdx = 2;
+      eng.firstHitBall = 8;
+      eng.calledPocket = null;
+      eng._evaluateTurn();
+      assert(eng.state === 'GAME_OVER' && eng.winner === 2, `Défaite attendue (winner=${eng.winner})`);
+      return eng.winReason;
+    });
+
+    runTest('T-FIX-3', 'Annoncer une poche n’émet pas stateChange (le chrono ne repart pas)', () => {
+      let stateChanges = 0;
+      let called = 0;
+      const eng = new PoolEngine({ stateChange: () => { stateChanges++; }, pocketCalled: () => { called++; } });
+      setupOnEight(eng);
+      stateChanges = 0;
+      eng.setCalledPocket(1);
+      eng.setCalledPocket(2);
+      assert(stateChanges === 0 && called === 2, `stateChange=${stateChanges}, pocketCalled=${called}`);
+      return '0 stateChange, 2 pocketCalled';
+    });
+
+    runTest('T-FIX-4', 'IA sur la bille 8 sans coup propre : annonce quand même une poche', () => {
+      const eng = new PoolEngine();
+      eng.vsAI = true;
+      eng.isBreakShot = false;
+      eng.currentPlayer = 2;
+      eng.groups = { 1: 'solids', 2: 'stripes' };
+      clearTableExcept(eng, [0, 1, 2, 3, 8]);
+      const { PAD, TABLE_H } = POOL_CONFIG;
+      const b8 = eng.balls.find(b => b.num === 8);
+      b8.x = PAD + 500; b8.y = PAD + TABLE_H / 2;
+      eng.cueBall.x = PAD + 200; eng.cueBall.y = PAD + TABLE_H / 2;
+      // 3 billes collées autour de la 8 côté blanche : aucun coup direct propre
+      const blockers = [1, 2, 3].map(n => eng.balls.find(b => b.num === n));
+      blockers[0].x = PAD + 470; blockers[0].y = PAD + TABLE_H / 2;
+      blockers[1].x = PAD + 485; blockers[1].y = PAD + TABLE_H / 2 - 28;
+      blockers[2].x = PAD + 485; blockers[2].y = PAD + TABLE_H / 2 + 28;
+      let shot = null;
+      eng.callbacks.aiShotReady = (s) => { shot = s; };
+      eng.playAITurn(eng.gameId);
+      assert(eng.calledPocket !== null, 'Poche annoncée attendue');
+      assert(shot && typeof shot.angle === 'number', 'Un coup doit être proposé');
+      return `poche annoncée=${eng.calledPocket + 1}`;
+    });
+
+    runTest('T-FIX-5', 'Mode 2 joueurs : aucune récompense (bille ni victoire)', () => {
+      const prof = makeMockProfile();
+      const rm = new RewardManager(prof);
+      const t = rm.handleGoodTurn({ player: 1, pots: 2, combo: 2, gameId: 77, turnId: 1, vsAI: false });
+      const g = rm.handleGameOver({ winner: 1, gameId: 77, vsAI: false, aiDifficulty: 'pro' });
+      assert(!t.awarded && g.xpGain === 0 && g.coinGain === 0, 'Aucune récompense attendue');
+      assert(prof.data.xp === 0 && prof.data.coins === 100 && prof.data.wins === 0, `Profil modifié : ${JSON.stringify(prof.data)}`);
+      return 'xp=0, coins=100, wins=0';
+    });
+
+    runTest('T-FIX-6', 'VS IA : gamesPlayed compté avec les victoires et les défaites', () => {
+      const prof = makeMockProfile();
+      const rm = new RewardManager(prof);
+      rm.handleGameOver({ winner: 1, gameId: 1, vsAI: true, aiDifficulty: 'easy' });
+      rm.handleGameOver({ winner: 2, gameId: 2, vsAI: true, aiDifficulty: 'easy' });
+      assert(prof.data.gamesPlayed === 2 && prof.data.wins === 1, `gamesPlayed=${prof.data.gamesPlayed}, wins=${prof.data.wins}`);
+      return 'gamesPlayed=2, wins=1 (50 %)';
+    });
+
+    runTest('T-FIX-7', 'Lucky Shot : consommé au lancement et mode d’origine mémorisé', () => {
+      const m = new MetaManager();
+      const prof = makeMockProfile();
+      prof.data.freeLuckyShots = 1;
+      prof.data.lastLuckyShotAt = 0;
+      const eng = new PoolEngine();
+      eng.vsAI = false;
+      m.setupLuckyShot(eng, prof);
+      assert(prof.data.freeLuckyShots === 0, 'Lucky Shot gratuit consommé dès le lancement');
+      assert(m.luckyShot.prevVsAI === false, 'Mode 2 joueurs mémorisé');
+      m.luckyShot.shotTaken = true;
+      m.evaluateLuckyShot(eng, prof);
+      assert(prof.data.freeLuckyShots === 0 && prof.data.lastLuckyShotAt === 0, 'Pas de double consommation');
+      return 'consommation unique + prevVsAI=false';
+    });
+
+    runTest('T-FIX-8', 'Mode UK : faute de temps -> 2 coups SANS bille en main', () => {
+      const eng = new PoolEngine();
+      eng.vsAI = false;
+      eng.ruleMode = 'uk';
+      eng.isBreakShot = false;
+      eng.forceTimeoutFoul();
+      assert(eng.state === 'AIMING' && eng.shotsRemaining === 2 && eng.currentPlayer === 2, `state=${eng.state}, shots=${eng.shotsRemaining}`);
+      return 'AIMING + 2 coups';
+    });
+
+    runTest('T-FIX-9', 'Mode US : faute de temps -> bille en main partout', () => {
+      const eng = new PoolEngine();
+      eng.vsAI = false;
+      eng.ruleMode = 'us';
+      eng.isBreakShot = false;
+      eng.forceTimeoutFoul();
+      assert(eng.state === 'BALL_IN_HAND' && eng.ballInHandZone === 'anywhere', `state=${eng.state}, zone=${eng.ballInHandZone}`);
+      return 'BALL_IN_HAND anywhere';
+    });
+
+    runTest('T-FIX-10', 'Blanche empochée à la casse -> bille en main derrière la ligne de tête', () => {
+      const eng = new PoolEngine();
+      eng.vsAI = false;
+      eng.isBreakShot = true;
+      eng.cueBall.potted = true;
+      eng.turnPotted = [0];
+      eng.firstHitBall = 1;
+      eng._evaluateTurn();
+      const { PAD, TABLE_H } = POOL_CONFIG;
+      assert(eng.state === 'BALL_IN_HAND' && eng.ballInHandZone === 'kitchen', `zone=${eng.ballInHandZone}`);
+      assert(!eng.isValidCuePos(PAD + 600, PAD + 60) && eng.isValidCuePos(PAD + 150, PAD + TABLE_H / 2 + 120), 'Placement limité à la zone de tête');
+      return 'zone=kitchen';
+    });
+
+    runTest('T-FIX-11', 'Effet latéral consommé au contact de bande', () => {
+      const eng = new PoolEngine();
+      eng.vsAI = false;
+      clearTableExcept(eng, [0]);
+      const { PAD, TABLE_H } = POOL_CONFIG;
+      eng.cueBall.x = PAD + 300; eng.cueBall.y = PAD + TABLE_H / 2;
+      eng.shoot(-Math.PI / 2, 0.5, 0.8, 0);
+      const s0 = Math.abs(eng.cueBall.spinX);
+      let firstRailSpin = null;
+      eng.callbacks.railHit = () => { if (firstRailSpin === null) firstRailSpin = Math.abs(eng.cueBall.spinX); };
+      stepUntilStopped(eng, 600);
+      assert(firstRailSpin !== null && firstRailSpin < s0 * 0.4, `spin initial=${s0.toFixed(2)}, après bande=${firstRailSpin}`);
+      return `spinX ${s0.toFixed(2)} -> ${firstRailSpin.toFixed(2)}`;
+    });
+
+    runTest('T-FIX-12', 'IA Pro avec bille en main : place la blanche et trouve un coup empochable', () => {
+      const eng = new PoolEngine();
+      eng.vsAI = true;
+      eng.aiDifficulty = 'pro';
+      eng.isBreakShot = false;
+      eng.currentPlayer = 2;
+      eng.groups = { 1: 'solids', 2: 'stripes' };
+      clearTableExcept(eng, [0, 9, 8, 1]);
+      const { PAD } = POOL_CONFIG;
+      const pos = { 9: [PAD + 620, PAD + 140], 8: [PAD + 420, PAD + 330], 1: [PAD + 820, PAD + 380] };
+      for (const [n, [x, y]] of Object.entries(pos)) {
+        const b = eng.balls.find(bb => bb.num === Number(n));
+        b.x = x; b.y = y;
+      }
+      // Blanche mal placée au départ : derrière la 8, sans ligne directe utile
+      eng.cueBall.x = PAD + 60; eng.cueBall.y = PAD + 440;
+      eng._giveBallInHand('anywhere');
+      let shot = null;
+      eng.callbacks.aiShotReady = (s) => { shot = s; };
+      eng.playAITurn(eng.gameId);
+      const best = eng._aiFindBestPot(eng._aiTargetBalls(), false);
+      assert(!eng.aiHasBallInHand && shot && best, 'Placement + coup empochable attendus');
+      return `blanche placée en (${eng.cueBall.x.toFixed(0)}, ${eng.cueBall.y.toFixed(0)})`;
     });
 
     // Restauration du profil joueur original dans localStorage
