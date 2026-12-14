@@ -15,7 +15,8 @@
   <!-- TOP HUD -->
   <header id="hud-header" class="w-full px-3 py-2 bg-gradient-to-b from-slate-950/95 to-slate-900/80 border-b border-white/10 flex items-center justify-between gap-2 z-20 shrink-0">
     <!-- Joueur 1 + Niveau / XP / Jetons -->
-    <div id="p1-card" class="flex items-center gap-2.5 bg-slate-800/80 px-3 py-1.5 rounded-xl border-2 border-amber-400 transition-all min-w-0 flex-1 max-w-[380px] cursor-pointer" title="Ouvrir mon profil">
+    <div id="p1-card" class="relative flex items-center gap-2.5 bg-slate-800/80 px-3 py-1.5 rounded-xl border-2 border-amber-400 transition-all min-w-0 flex-1 max-w-[380px] cursor-pointer" title="Ouvrir mon profil">
+      <div id="p1-chat-bubble" class="chat-bubble chat-bubble-left hidden"></div>
       <div class="relative shrink-0">
         <div id="p1-avatar" class="w-9 h-9 rounded-full bg-gradient-to-br from-blue-500 to-indigo-700 flex items-center justify-center font-black text-sm shadow-inner border border-white/30">
           J1
@@ -77,17 +78,24 @@
         <button id="btn-shop" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-amber-400/40 text-xs transition" title="Boutique Cannes & Tapis">
           🛒
         </button>
+        <button id="btn-chat" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs transition" title="Messages rapides">
+          💬
+        </button>
         <button id="btn-fullscreen" class="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs transition" title="Plein écran">
           ⛶
         </button>
       </div>
-      <div id="status-banner" class="text-[11px] font-semibold text-amber-300 mt-1 text-center truncate max-w-[220px] sm:max-w-[300px]">
-        Casse — À Joueur 1
+      <div class="flex items-center gap-1.5 mt-1 justify-center max-w-[320px]">
+        <span id="hud-pot-pill" class="pot-pill">🏆 Fès Club</span>
+        <div id="status-banner" class="text-[11px] font-semibold text-amber-300 text-center truncate max-w-[200px] sm:max-w-[240px]">
+          Casse — À Joueur 1
+        </div>
       </div>
     </div>
 
     <!-- Joueur 2 / IA -->
-    <div id="p2-card" class="flex items-center flex-row-reverse gap-2.5 bg-slate-800/80 px-3 py-1.5 rounded-xl border-2 border-transparent transition-all min-w-0 flex-1 max-w-[380px]">
+    <div id="p2-card" class="relative flex items-center flex-row-reverse gap-2.5 bg-slate-800/80 px-3 py-1.5 rounded-xl border-2 border-transparent transition-all min-w-0 flex-1 max-w-[380px]">
+      <div id="p2-chat-bubble" class="chat-bubble chat-bubble-right hidden"></div>
       <div class="w-9 h-9 rounded-full bg-gradient-to-br from-rose-500 to-red-700 flex items-center justify-center font-black text-sm shadow-inner shrink-0 border border-white/30">
         IA
       </div>
@@ -122,6 +130,15 @@
 
       <div id="toast-msg" class="pointer-events-none absolute top-4 left-1/2 -translate-x-1/2 px-5 py-2 rounded-full bg-slate-950/90 border border-amber-400/50 text-amber-300 font-bold text-sm shadow-xl opacity-0 transition-opacity duration-300">
         Bille en main !
+      </div>
+
+      <div id="chat-popover" class="chat-popover hidden">
+        <button class="chat-quick-btn" data-msg="Bien joué ! 👏">Bien joué ! 👏</button>
+        <button class="chat-quick-btn" data-msg="Belle casse ! 💥">Belle casse ! 💥</button>
+        <button class="chat-quick-btn" data-msg="Oups ! 😅">Oups ! 😅</button>
+        <button class="chat-quick-btn" data-msg="Pas de chance ! 😬">Pas de chance ! 😬</button>
+        <button class="chat-quick-btn" data-msg="Bien tenté ! 🎯">Bien tenté ! 🎯</button>
+        <button class="chat-quick-btn" data-msg="GG ! 🏆">GG ! 🏆</button>
       </div>
     </div>
 

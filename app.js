@@ -6,12 +6,12 @@
 
 // --- 1. SYSTÈME DE PROGRESSION & QUEUES DÉBLOQUABLES (localStorage) ---
 const CUE_SKINS = [
-  { id: 'erable',     minScore: 0,    minLevel: 1, name: 'Érable Classique', guideLen: 95,  tip: '#38bdf8', shaft: ['#d97706', '#fef3c7'], butt: '#1e1b4b', accent: '#f59e0b', glow: null,      pattern: 'classic' },
-  { id: 'carbone',    minScore: 50,   minLevel: 2, name: 'Carbone Pro',      guideLen: 125, tip: '#22d3ee', shaft: ['#334155', '#94a3b8'], butt: '#0f172a', accent: '#38bdf8', glow: '#38bdf8', pattern: 'carbon'  },
-  { id: 'dragon',     minScore: 150,  minLevel: 3, name: 'Dragon Feu',       guideLen: 150, tip: '#fb7185', shaft: ['#991b1b', '#fde047'], butt: '#450a0a', accent: '#f97316', glow: '#f97316', pattern: 'flames'  },
-  { id: 'or_royal',   minScore: 300,  minLevel: 4, name: 'Or Royal',         guideLen: 175, tip: '#fbbf24', shaft: ['#b45309', '#fef08a'], butt: '#290f02', accent: '#fde047', glow: '#fbbf24', pattern: 'royal'   },
-  { id: 'cyber_neon', minScore: 600,  minLevel: 5, name: 'Cyber Néon',       guideLen: 195, tip: '#22d3ee', shaft: ['#0284c7', '#e879f9'], butt: '#09090b', accent: '#22d3ee', glow: '#e879f9', pattern: 'neon'    },
-  { id: 'galaxie',    minScore: 1000, minLevel: 7, name: 'Galaxie Diamant',  guideLen: 220, tip: '#c084fc', shaft: ['#4c1d95', '#e0e7ff'], butt: '#020617', accent: '#a78bfa', glow: '#a78bfa', pattern: 'galaxy'  }
+  { id: 'erable',     minScore: 0,    minLevel: 1, name: 'Érable Classique', guideLen: 95,  bounceLen: 55,  forceMult: 0.98, spinMult: 0.95, shotClockSec: 30, stats: { force: 5, aim: 4, spin: 4, time: 5 }, tip: '#38bdf8', shaft: ['#d97706', '#fef3c7'], butt: '#1e1b4b', accent: '#f59e0b', glow: null,      pattern: 'classic' },
+  { id: 'carbone',    minScore: 50,   minLevel: 2, name: 'Carbone Pro',      guideLen: 125, bounceLen: 85,  forceMult: 1.00, spinMult: 1.05, shotClockSec: 32, stats: { force: 6, aim: 6, spin: 6, time: 6 }, tip: '#22d3ee', shaft: ['#334155', '#94a3b8'], butt: '#0f172a', accent: '#38bdf8', glow: '#38bdf8', pattern: 'carbon'  },
+  { id: 'dragon',     minScore: 150,  minLevel: 3, name: 'Dragon Feu',       guideLen: 150, bounceLen: 115, forceMult: 1.03, spinMult: 1.12, shotClockSec: 34, stats: { force: 7, aim: 7, spin: 7, time: 7 }, tip: '#fb7185', shaft: ['#991b1b', '#fde047'], butt: '#450a0a', accent: '#f97316', glow: '#f97316', pattern: 'flames'  },
+  { id: 'or_royal',   minScore: 300,  minLevel: 4, name: 'Or Royal',         guideLen: 175, bounceLen: 145, forceMult: 1.05, spinMult: 1.18, shotClockSec: 36, stats: { force: 8, aim: 8, spin: 8, time: 8 }, tip: '#fbbf24', shaft: ['#b45309', '#fef08a'], butt: '#290f02', accent: '#fde047', glow: '#fbbf24', pattern: 'royal'   },
+  { id: 'cyber_neon', minScore: 600,  minLevel: 5, name: 'Cyber Néon',       guideLen: 195, bounceLen: 175, forceMult: 1.07, spinMult: 1.24, shotClockSec: 38, stats: { force: 9, aim: 9, spin: 9, time: 9 }, tip: '#22d3ee', shaft: ['#0284c7', '#e879f9'], butt: '#09090b', accent: '#22d3ee', glow: '#e879f9', pattern: 'neon'    },
+  { id: 'galaxie',    minScore: 1000, minLevel: 7, name: 'Galaxie Diamant',  guideLen: 220, bounceLen: 210, forceMult: 1.10, spinMult: 1.32, shotClockSec: 40, stats: { force: 10, aim: 10, spin: 10, time: 10 }, tip: '#c084fc', shaft: ['#4c1d95', '#e0e7ff'], butt: '#020617', accent: '#a78bfa', glow: '#a78bfa', pattern: 'galaxy'  }
 ];
 
 class PlayerProfile {
@@ -352,6 +352,23 @@ const fx = {
     this.texts.push({ x, y, text, color, life: 1 });
   },
 
+  spawnConfetti(x, y, count = 55) {
+    const palette = ['#fbbf24', '#34d399', '#38bdf8', '#f472b6', '#f97316', '#ffffff'];
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const v = 2 + Math.random() * 6.5;
+      this.particles.push({
+        x, y,
+        vx: Math.cos(a) * v,
+        vy: Math.sin(a) * v - 1.5,
+        life: 1.35 + Math.random() * 0.4,
+        decay: 0.75 + Math.random() * 0.45,
+        size: 3 + Math.random() * 3.2,
+        color: palette[i % palette.length]
+      });
+    }
+  },
+
   update(dt) {
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 28);
 
@@ -437,7 +454,11 @@ let fineAimDir = 0; // -1 (gauche), 0 (neutre), 1 (droite)
 let shotPower = 0;
 let lastShotPower = 0;
 const SHOT_CLOCK_MAX = 30;
-let shotClock = SHOT_CLOCK_MAX;
+function getCueClockMax() {
+  const skin = profile.getActiveCue();
+  return (skin && skin.shotClockSec) ? skin.shotClockSec : SHOT_CLOCK_MAX;
+}
+let shotClock = getCueClockMax();
 let lastClockBeepSec = 6;
 const p1TimerEl = document.getElementById('p1-timer');
 const p2TimerEl = document.getElementById('p2-timer');
@@ -511,6 +532,9 @@ engine = new PoolEngine({
       vibrate(35);
       fx.shake = 6 * intensity;
       fx.spawnText(x, y - 24, 'CASSE !', '#38bdf8');
+      if (engine.vsAI && engine.currentPlayer === 1) {
+        setTimeout(() => showChatBubble(2, 'Belle casse ! 💥'), 650);
+      }
     }
   },
   ballHit: ({ x, y, intensity }) => {
@@ -551,6 +575,7 @@ engine = new PoolEngine({
     if (payload.player === 1 && payload.combo >= 2) {
       audio.playChime([587, 784]);
       fx.spawnText(POOL_CONFIG.CANVAS_W / 2, 110, `COMBO x${payload.combo} !`, '#fbbf24');
+      if (engine.vsAI) setTimeout(() => showChatBubble(2, 'Bien joué ! 👏'), 450);
     }
   },
   foul: ({ reason, twoShots, cuePotted }) => {
@@ -614,8 +639,11 @@ engine = new PoolEngine({
     if (winner === 1) {
       audio.playChime([523.25, 659.25, 783.99, 1046.5]);
       fx.spawnSparks(POOL_CONFIG.CANVAS_W / 2, POOL_CONFIG.CANVAS_H / 2, '#fbbf24', 35, 6);
+      fx.spawnConfetti(POOL_CONFIG.CANVAS_W / 2, POOL_CONFIG.CANVAS_H * 0.42, 65);
+      if (engine.vsAI) showChatBubble(2, 'GG ! 🏆');
     } else {
       audio.playFoul();
+      if (engine.vsAI) showChatBubble(2, 'Bien tenté ! 🎯');
     }
     document.getElementById('winner-rewards').textContent = res.rewardText + extraText;
     updateHUD();
@@ -642,7 +670,7 @@ engine = new PoolEngine({
       }
     }
     if (engine.state === 'AIMING' || engine.state === 'BALL_IN_HAND') {
-      shotClock = SHOT_CLOCK_MAX;
+      shotClock = getCueClockMax();
       lastClockBeepSec = 6;
     }
     updateHUD();
@@ -719,9 +747,61 @@ function buildTableCache() {
   c.fillStyle = feltGrad;
   c.fillRect(PAD, PAD, TABLE_W, TABLE_H);
 
-  c.strokeStyle = 'rgba(0, 0, 0, 0.35)';
-  c.lineWidth = 10;
+  // Micro-grain de drap tissé (cuit 1 seule fois dans le cache offscreen -> 0 coût FPS)
+  c.save();
+  c.globalAlpha = 0.032;
+  for (let i = 0; i < 1800; i++) {
+    const gx = PAD + ((i * 7919) % TABLE_W);
+    const gy = PAD + ((i * 6271) % TABLE_H);
+    c.fillStyle = (i % 2 === 0) ? '#ffffff' : '#000000';
+    c.fillRect(gx, gy, 2, 2);
+  }
+  c.restore();
+
+  // Emblème filigrane central façon table de tournoi 8 Ball Pool
+  c.save();
+  c.translate(CANVAS_W / 2, CANVAS_H / 2);
+  c.strokeStyle = 'rgba(255, 255, 255, 0.06)';
+  c.lineWidth = 2.5;
+  c.beginPath();
+  c.arc(0, 0, 68, 0, Math.PI * 2);
+  c.stroke();
+  c.beginPath();
+  c.arc(0, 0, 58, 0, Math.PI * 2);
+  c.stroke();
+  c.fillStyle = 'rgba(255, 255, 255, 0.055)';
+  c.font = '900 26px system-ui, sans-serif';
+  c.textAlign = 'center';
+  c.textBaseline = 'middle';
+  c.fillText('8 BALL', 0, -9);
+  c.font = '800 11px system-ui, sans-serif';
+  c.fillText('PRO EDITION', 0, 14);
+  c.restore();
+
+  // Ombre portée biseautée des bandes sur le tapis
+  c.strokeStyle = 'rgba(0, 0, 0, 0.42)';
+  c.lineWidth = 11;
   c.strokeRect(PAD, PAD, TABLE_W, TABLE_H);
+  c.strokeStyle = 'rgba(255, 255, 255, 0.1)';
+  c.lineWidth = 1.5;
+  c.strokeRect(PAD - 8, PAD - 8, TABLE_W + 16, TABLE_H + 16);
+
+  // Plaques métalliques d'angles et de milieux (finition table pro)
+  const plateGrad = c.createLinearGradient(0, 0, 60, 60);
+  plateGrad.addColorStop(0, '#e2c06d');
+  plateGrad.addColorStop(0.5, '#926f34');
+  plateGrad.addColorStop(1, '#334155');
+  c.fillStyle = plateGrad;
+  const corners = [
+    [0, 0], [CANVAS_W - 56, 0], [0, CANVAS_H - 56], [CANVAS_W - 56, CANVAS_H - 56]
+  ];
+  for (const [cx, cy] of corners) {
+    c.save();
+    c.globalAlpha = 0.28;
+    drawRoundedRect(c, cx + 6, cy + 6, 44, 44, 14);
+    c.fill();
+    c.restore();
+  }
 
   c.strokeStyle = 'rgba(255, 255, 255, 0.22)';
   c.lineWidth = 2;
@@ -853,6 +933,19 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 
   if (engine.state === 'AIMING') {
+    // Annonce de poche sur la bille 8 façon 8 Ball Pool Pro
+    if (typeof engine.isOnEightBall === 'function' && engine.isOnEightBall() && !(meta && meta.luckyShot.active)) {
+      for (let i = 0; i < engine.pockets.length; i++) {
+        const p = engine.pockets[i];
+        if (Math.hypot(pos.x - p.x, pos.y - p.y) <= p.r + 22) {
+          engine.setCalledPocket(i);
+          audio.playChime([659.25, 880]);
+          showToast('🎯 Poche annoncée pour la bille 8 !');
+          return;
+        }
+      }
+    }
+
     isAimingCanvas = true;
     activeAimPointerId = e.pointerId;
     aimDragDistance = 0;
@@ -1265,11 +1358,33 @@ function updateHUD() {
   renderPlayerBalls('p1-balls', engine.groups[1]);
   renderPlayerBalls('p2-balls', engine.groups[2]);
 
+  const potPill = document.getElementById('hud-pot-pill');
+  if (potPill && meta) {
+    const t = meta.activeTable || POOL_TABLES[0];
+    if (meta.luckyShot.active) {
+      potPill.textContent = '🎯 Lucky Shot';
+    } else if (!engine.vsAI) {
+      potPill.textContent = '👥 2 Joueurs';
+    } else if (meta.activeStakePaid) {
+      potPill.textContent = `🏆 ${t.name} • ${t.prize} 🪙`;
+    } else {
+      potPill.textContent = `🏆 ${t.name}`;
+    }
+  }
+
   const status = document.getElementById('status-banner');
-  const pName = engine.currentPlayer === 1 ? 'Joueur 1' : (engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2');
+  const pName = engine.currentPlayer === 1 ? (profile.data.username || 'Joueur 1') : (engine.vsAI ? `IA ${DIFF_LABELS[engine.aiDifficulty]}` : 'Joueur 2');
   const shotsTag = (engine.ruleMode === 'uk' && engine.shotsRemaining > 1) ? ` (${engine.shotsRemaining} coups)` : '';
+  const needPocketCall = engine.state === 'AIMING'
+    && !(engine.vsAI && engine.currentPlayer === 2)
+    && !(meta && meta.luckyShot.active)
+    && typeof engine.isOnEightBall === 'function'
+    && engine.isOnEightBall()
+    && engine.calledPocket === null;
+
   if (engine.state === 'ERROR') status.textContent = `Erreur : ${engine.errorReason || 'État bloqué'}`;
   else if (engine.state === 'BALL_IN_HAND') status.textContent = `Bille en main — ${pName}${shotsTag}`;
+  else if (needPocketCall) status.textContent = `🎯 Bille 8 : cliquez une poche (${pName})`;
   else if (engine.isBreakShot) status.textContent = `Casse — À ${pName}`;
   else status.textContent = `Tour de ${pName}${shotsTag}`;
 
@@ -1312,6 +1427,40 @@ function showToast(msg) {
   toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 2400);
 }
 
+const chatTimers = { 1: null, 2: null };
+function showChatBubble(playerNum, msg) {
+  const el = document.getElementById(playerNum === 1 ? 'p1-chat-bubble' : 'p2-chat-bubble');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  clearTimeout(chatTimers[playerNum]);
+  chatTimers[playerNum] = setTimeout(() => {
+    el.classList.add('hidden');
+  }, 2600);
+}
+
+const btnChat = document.getElementById('btn-chat');
+const chatPopover = document.getElementById('chat-popover');
+if (btnChat && chatPopover) {
+  btnChat.addEventListener('click', (e) => {
+    e.stopPropagation();
+    chatPopover.classList.toggle('hidden');
+  });
+  chatPopover.querySelectorAll('.chat-quick-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const msg = btn.getAttribute('data-msg') || btn.textContent;
+      showChatBubble(1, msg);
+      audio.playChime([660]);
+      chatPopover.classList.add('hidden');
+    });
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!chatPopover.classList.contains('hidden') && !chatPopover.contains(e.target) && e.target !== btnChat) {
+      chatPopover.classList.add('hidden');
+    }
+  });
+}
+
 function drawBall(b, x = b.x, y = b.y, scale = 1, alpha = 1) {
   const r = POOL_CONFIG.BALL_R * scale;
   const isUK = gameStyle === 'uk';
@@ -1320,9 +1469,12 @@ function drawBall(b, x = b.x, y = b.y, scale = 1, alpha = 1) {
   ctx.globalAlpha = alpha;
 
   if (scale > 0.7) {
+    // Ombre directionnelle réaliste projetée depuis la lampe centrale au-dessus de la table
+    const lx = (x - POOL_CONFIG.CANVAS_W / 2) * 0.011;
+    const ly = (y - POOL_CONFIG.CANVAS_H / 2) * 0.014;
     ctx.beginPath();
-    ctx.arc(x + 3 * scale, y + 4 * scale, r, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+    ctx.arc(x + (2.5 + lx) * scale, y + (3.8 + ly) * scale, r * 1.03, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.38)';
     ctx.fill();
   }
 
@@ -1377,14 +1529,55 @@ function drawBall(b, x = b.x, y = b.y, scale = 1, alpha = 1) {
     }
   }
 
-  const shade = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.1, x, y, r);
-  shade.addColorStop(0, 'rgba(255, 255, 255, 0.58)');
-  shade.addColorStop(0.35, 'rgba(255, 255, 255, 0.05)');
-  shade.addColorStop(0.85, 'rgba(0, 0, 0, 0.18)');
-  shade.addColorStop(1, 'rgba(0, 0, 0, 0.52)');
+  const shade = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, r * 0.08, x, y, r);
+  shade.addColorStop(0, 'rgba(255, 255, 255, 0.65)');
+  shade.addColorStop(0.28, 'rgba(255, 255, 255, 0.1)');
+  shade.addColorStop(0.82, 'rgba(0, 0, 0, 0.2)');
+  shade.addColorStop(1, 'rgba(0, 0, 0, 0.56)');
   ctx.fillStyle = shade;
   ctx.fillRect(x - r, y - r, r * 2, r * 2);
 
+  // Reflet spéculaire net (éclairage studio pro)
+  ctx.beginPath();
+  ctx.ellipse(x - r * 0.34, y - r * 0.36, r * 0.26, r * 0.16, -0.55, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function drawCalledPockets(now) {
+  if (engine.state !== 'AIMING' || (meta && meta.luckyShot.active)) return;
+  const onEight = typeof engine.isOnEightBall === 'function' && engine.isOnEightBall();
+  if (!onEight && engine.calledPocket === null) return;
+
+  const pulse = 0.5 + 0.5 * Math.sin(now * 0.007);
+  const isHuman = !(engine.vsAI && engine.currentPlayer === 2);
+
+  ctx.save();
+  for (let i = 0; i < engine.pockets.length; i++) {
+    const p = engine.pockets[i];
+    const isChosen = engine.calledPocket === i;
+    if (!isChosen && !isHuman) continue;
+
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.r + (isChosen ? 7 : 5 + pulse * 4), 0, Math.PI * 2);
+    ctx.strokeStyle = isChosen
+      ? (isHuman ? '#fbbf24' : '#f43f5e')
+      : `rgba(251, 191, 36, ${0.35 + pulse * 0.45})`;
+    ctx.lineWidth = isChosen ? 3.5 : 2;
+    if (!isChosen) ctx.setLineDash([5, 5]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    if (isChosen) {
+      ctx.fillStyle = isHuman ? '#fbbf24' : '#f43f5e';
+      ctx.font = '900 13px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('★', p.x, p.y);
+    }
+  }
   ctx.restore();
 }
 
@@ -1424,6 +1617,13 @@ function drawAimAndCue() {
       ctx.lineWidth = 2.4;
       ctx.stroke();
     } else if (ray.hitBall && ray.targetDir) {
+      // Halo doré discret sur la bille visée
+      ctx.beginPath();
+      ctx.arc(ray.hitBall.x, ray.hitBall.y, POOL_CONFIG.BALL_R + 3, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(251, 191, 36, 0.7)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
       ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 2.6;
       ctx.beginPath();
@@ -1437,6 +1637,17 @@ function drawAimAndCue() {
       ctx.moveTo(ray.endX, ray.endY);
       ctx.lineTo(ray.endX + ray.cueDeflect.x * 55, ray.endY + ray.cueDeflect.y * 55);
       ctx.stroke();
+    } else if (ray.railBounce) {
+      // Prévisualisation du rebond sur bande (longueur selon la stat Visée de la canne)
+      const bLen = skin.bounceLen || 70;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.lineWidth = 1.8;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(ray.endX, ray.endY);
+      ctx.lineTo(ray.endX + ray.railBounce.x * bLen, ray.endY + ray.railBounce.y * bLen);
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
     ctx.restore();
   }
@@ -1605,7 +1816,9 @@ function loop(now) {
         const s = strikeAnim;
         strikeAnim = null;
         if (s.gameId === engine.gameId) {
-          engine.shoot(s.angle, s.power, s.spinX, s.spinY);
+          const isPlayer1Shot = engine.currentPlayer === 1;
+          const cueStats = isPlayer1Shot ? profile.getActiveCue() : null;
+          engine.shoot(s.angle, s.power, s.spinX, s.spinY, cueStats);
         }
       }
     }
@@ -1624,7 +1837,8 @@ function loop(now) {
       lastClockBeepSec = secLeft;
       audio.playChime([880]);
     }
-    const pct = Math.max(0, (shotClock / SHOT_CLOCK_MAX) * 100);
+    const clockMax = getCueClockMax();
+    const pct = Math.max(0, (shotClock / clockMax) * 100);
     if (p1TimerEl) {
       p1TimerEl.style.width = engine.currentPlayer === 1 ? `${pct}%` : '0%';
       p1TimerEl.classList.toggle('danger', engine.currentPlayer === 1 && shotClock <= 5);
@@ -1634,7 +1848,7 @@ function loop(now) {
       p2TimerEl.classList.toggle('danger', engine.currentPlayer === 2 && shotClock <= 5);
     }
     if (shotClock <= 0 && typeof engine.forceTimeoutFoul === 'function') {
-      shotClock = SHOT_CLOCK_MAX;
+      shotClock = clockMax;
       engine.forceTimeoutFoul();
     }
   } else if (!isAnyModalOpen()) {
@@ -1660,6 +1874,7 @@ function loop(now) {
 
   ctx.drawImage(tableCache, 0, 0);
   if (meta) meta.drawLuckyShotTarget(ctx);
+  drawCalledPockets(now);
 
   for (const a of engine.pottingAnims) {
     const scale = 1 - a.progress * 0.55;
@@ -1672,13 +1887,30 @@ function loop(now) {
   }
 
   if (engine.state === 'BALL_IN_HAND') {
+    const cx = engine.cueBall.x;
+    const cy = engine.cueBall.y;
+    const grabColor = cueBallDragValid ? '#34d399' : '#ef4444';
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(engine.cueBall.x, engine.cueBall.y, POOL_CONFIG.BALL_R + 8, 0, Math.PI * 2);
-    ctx.strokeStyle = cueBallDragValid ? '#34d399' : '#ef4444';
-    ctx.lineWidth = 3;
+    ctx.arc(cx, cy, POOL_CONFIG.BALL_R + 9, 0, Math.PI * 2);
+    ctx.strokeStyle = grabColor;
+    ctx.lineWidth = 2.6;
     ctx.setLineDash([5, 4]);
     ctx.stroke();
     ctx.setLineDash([]);
+    // 4 flèches directionnelles façon 8 Ball Pool (bille en main)
+    ctx.fillStyle = grabColor;
+    const off = POOL_CONFIG.BALL_R + 17;
+    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    for (const [dx, dy] of dirs) {
+      ctx.beginPath();
+      ctx.moveTo(cx + dx * (off + 5), cy + dy * (off + 5));
+      ctx.lineTo(cx + dx * off - dy * 4.5, cy + dy * off + dx * 4.5);
+      ctx.lineTo(cx + dx * off + dy * 4.5, cy + dy * off - dx * 4.5);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
   }
 
   drawAimAndCue();
@@ -1725,6 +1957,35 @@ if (meta) {
       toggleModal(modalId, false);
     }
   });
+
+  function createCueStatsEl(skin) {
+    const st = skin.stats || { force: 5, aim: 5, spin: 5, time: 5 };
+    const grid = document.createElement('div');
+    grid.className = 'cue-stats-grid';
+    const rows = [
+      ['Force', st.force, 'force'],
+      ['Visée', st.aim, 'aim'],
+      ['Effet', st.spin, 'spin'],
+      ['Temps', st.time, 'time']
+    ];
+    for (const [label, val, cls] of rows) {
+      const item = document.createElement('div');
+      item.className = 'cue-stat-item';
+      const lbl = document.createElement('span');
+      lbl.className = 'cue-stat-label';
+      lbl.textContent = label;
+      const bar = document.createElement('div');
+      bar.className = 'cue-stat-bar';
+      const fill = document.createElement('div');
+      fill.className = `cue-stat-fill ${cls}`;
+      fill.style.width = `${Math.min(100, val * 10)}%`;
+      bar.appendChild(fill);
+      item.appendChild(lbl);
+      item.appendChild(bar);
+      grid.appendChild(item);
+    }
+    return grid;
+  }
 
   // A. PROFIL & POINTS
   function openProfileModal() {
@@ -1780,6 +2041,7 @@ if (meta) {
         prev.style.background = `linear-gradient(to right, ${s.butt}, ${s.accent}, ${s.shaft[0]}, ${s.shaft[1]}, ${s.tip})`;
         info.appendChild(title);
         info.appendChild(prev);
+        info.appendChild(createCueStatsEl(s));
 
         const btn = document.createElement('button');
         btn.className = `meta-cue-btn ${equipped ? 'equipped' : (!unlocked ? 'locked' : '')}`;
@@ -2106,6 +2368,7 @@ if (meta) {
         prev.style.background = `linear-gradient(to right, ${s.butt}, ${s.accent}, ${s.shaft[0]}, ${s.shaft[1]}, ${s.tip})`;
         info.appendChild(title);
         info.appendChild(prev);
+        info.appendChild(createCueStatsEl(s));
 
         const btn = document.createElement('button');
         btn.className = `meta-cue-btn ${equipped ? 'equipped' : ''}`;

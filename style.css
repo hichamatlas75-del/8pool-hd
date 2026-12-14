@@ -968,3 +968,133 @@ html, body {
   justify-content: center;
   box-shadow: 0 0 16px rgba(245, 158, 11, 0.5);
 }
+
+/* --- 8 Ball Pool Pro : Pot Pill, Quick-Chat & Stats de Cannes --- */
+.pot-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 9999px;
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(217, 119, 6, 0.12));
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+  font-size: 10px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.chat-bubble {
+  position: absolute;
+  top: calc(100% + 8px);
+  z-index: 40;
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 0.3rem 0.65rem;
+  border-radius: 0.85rem;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: chatPop 0.18s ease-out;
+}
+
+.chat-bubble-left {
+  left: 12px;
+}
+
+.chat-bubble-right {
+  right: 12px;
+}
+
+@keyframes chatPop {
+  from { opacity: 0; transform: translateY(-6px) scale(0.92); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.chat-popover {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.35rem;
+  max-width: 340px;
+  padding: 0.5rem;
+  border-radius: 0.9rem;
+  background: rgba(15, 23, 42, 0.95);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(8px);
+}
+
+.chat-popover.hidden {
+  display: none;
+}
+
+.chat-quick-btn {
+  padding: 0.28rem 0.6rem;
+  border-radius: 9999px;
+  background: rgba(30, 41, 59, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #f8fafc;
+  font-size: 11px;
+  font-weight: 700;
+  transition: background 0.15s, transform 0.1s;
+}
+
+.chat-quick-btn:hover {
+  background: rgba(245, 158, 11, 0.25);
+  border-color: rgba(251, 191, 36, 0.55);
+}
+
+.chat-quick-btn:active {
+  transform: scale(0.95);
+}
+
+.cue-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.22rem 0.55rem;
+  margin-top: 0.3rem;
+}
+
+.cue-stat-item {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 9px;
+  color: #cbd5e1;
+  font-weight: 700;
+}
+
+.cue-stat-label {
+  width: 32px;
+  text-transform: uppercase;
+  color: #94a3b8;
+  flex-shrink: 0;
+}
+
+.cue-stat-bar {
+  flex: 1;
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(15, 23, 42, 0.9);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.cue-stat-fill {
+  height: 100%;
+  border-radius: 9999px;
+}
+
+.cue-stat-fill.force { background: linear-gradient(90deg, #f97316, #ef4444); }
+.cue-stat-fill.aim   { background: linear-gradient(90deg, #38bdf8, #2563eb); }
+.cue-stat-fill.spin  { background: linear-gradient(90deg, #c084fc, #7c3aed); }
+.cue-stat-fill.time  { background: linear-gradient(90deg, #34d399, #10b981); }
