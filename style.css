@@ -1152,3 +1152,515 @@ html, body {
   background: #334155;
   border-color: rgba(251, 191, 36, 0.45);
 }
+
+/* ==========================================================================
+   PREMIUM — HABILLAGE « SALLE DE TOURNOI » HAUT DE GAMME
+   Couche visuelle uniquement : aucune taille de zone de jeu n'est modifiée.
+   Palette : nuit profonde, or brossé, verre fumé, accents néon discrets.
+   ========================================================================== */
+:root {
+  --pr-bg-0: #03050b;
+  --pr-bg-1: #0a1222;
+  --pr-bg-2: #13203a;
+  --pr-gold-1: #fff1c1;
+  --pr-gold-2: #f5c95b;
+  --pr-gold-3: #c8902b;
+  --pr-gold-4: #7a5316;
+  --pr-gold-line: rgba(245, 201, 91, 0.55);
+  --pr-gold-soft: rgba(245, 201, 91, 0.16);
+  --pr-glass: linear-gradient(160deg, rgba(23, 33, 58, 0.92), rgba(9, 14, 28, 0.94));
+  --pr-glass-hi: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 -1px 0 rgba(0, 0, 0, 0.5);
+  --pr-text: #f4f1e8;
+  --pr-muted: #9aa6bf;
+  --pr-cyan: #5ee7ff;
+  --pr-display: "Rajdhani", "Oxanium", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+/* --- Fond : salle sombre + halo de lampe au-dessus du billard --- */
+body {
+  color: var(--pr-text);
+  background-color: var(--pr-bg-0) !important;
+  background-image:
+    radial-gradient(ellipse 70% 55% at 50% 52%, rgba(38, 74, 120, 0.42) 0%, rgba(14, 24, 44, 0.2) 55%, transparent 75%),
+    radial-gradient(ellipse 120% 80% at 50% -10%, rgba(245, 201, 91, 0.10) 0%, transparent 55%),
+    radial-gradient(circle at 0% 100%, rgba(94, 231, 255, 0.06) 0%, transparent 40%),
+    radial-gradient(circle at 100% 100%, rgba(168, 85, 247, 0.07) 0%, transparent 40%),
+    linear-gradient(180deg, var(--pr-bg-1) 0%, var(--pr-bg-0) 100%) !important;
+  background-attachment: fixed;
+}
+
+/* Fine trame « fibre carbone » + vignettage, sans image ni coût GPU notable */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    repeating-linear-gradient(45deg, rgba(255, 255, 255, 0.012) 0 2px, transparent 2px 6px),
+    radial-gradient(ellipse at center, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
+}
+
+#hud-header, #game-main { position: relative; z-index: 1; }
+
+/* --- Bandeau supérieur --- */
+#hud-header {
+  background:
+    linear-gradient(180deg, rgba(6, 10, 20, 0.97) 0%, rgba(10, 17, 33, 0.88) 100%) !important;
+  border-bottom: 1px solid transparent !important;
+  border-image: linear-gradient(90deg, transparent, var(--pr-gold-line) 20%, var(--pr-gold-2) 50%, var(--pr-gold-line) 80%, transparent) 1 !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+
+/* --- Cartes joueurs (verre fumé + liseré or) --- */
+#p1-card, #p2-card {
+  background: var(--pr-glass) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--pr-glass-hi), 0 8px 22px rgba(0, 0, 0, 0.45);
+  transition: box-shadow 0.25s ease, border-color 0.25s ease, transform 0.25s ease;
+}
+#p1-card.border-transparent, #p2-card.border-transparent {
+  border-color: rgba(255, 255, 255, 0.07) !important;
+  opacity: 0.88;
+}
+#p1-card.border-amber-400, #p2-card.border-amber-400 {
+  border-color: var(--pr-gold-2) !important;
+  box-shadow: var(--pr-glass-hi), 0 0 0 1px rgba(245, 201, 91, 0.25), 0 0 22px rgba(245, 201, 91, 0.28), 0 10px 26px rgba(0, 0, 0, 0.5);
+}
+#p1-card.border-amber-400::after, #p2-card.border-amber-400::after {
+  /* Reflet doré qui balaie la carte du joueur actif */
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(110deg, transparent 35%, rgba(255, 241, 193, 0.10) 50%, transparent 65%);
+  background-size: 250% 100%;
+  animation: prSheen 3.2s ease-in-out infinite;
+}
+@keyframes prSheen {
+  0% { background-position: 120% 0; }
+  60%, 100% { background-position: -120% 0; }
+}
+
+#p1-name, #p2-name {
+  font-family: var(--pr-display);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  font-size: 15px;
+}
+
+/* Avatars : médaillon à anneau doré */
+#p1-avatar, #p2-card > div.rounded-full {
+  background: radial-gradient(circle at 35% 30%, #4f7cff 0%, #2a3f9e 55%, #121b4a 100%) !important;
+  border: 2px solid var(--pr-gold-2) !important;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6), 0 0 14px rgba(245, 201, 91, 0.35), inset 0 2px 4px rgba(255, 255, 255, 0.25) !important;
+  font-family: var(--pr-display);
+}
+#p2-card > div.rounded-full {
+  background: radial-gradient(circle at 35% 30%, #ff6b81 0%, #b3203b 55%, #4a0a18 100%) !important;
+}
+#p1-level {
+  background: linear-gradient(180deg, var(--pr-gold-1), var(--pr-gold-2) 45%, var(--pr-gold-3)) !important;
+  color: #2a1a03 !important;
+  border: 1px solid rgba(0, 0, 0, 0.35);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+#p1-coins {
+  background: linear-gradient(180deg, rgba(245, 201, 91, 0.22), rgba(200, 144, 43, 0.12)) !important;
+  border: 1px solid rgba(245, 201, 91, 0.35);
+  color: var(--pr-gold-1) !important;
+}
+#p1-group, #p2-group {
+  background: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #d7deec !important;
+  letter-spacing: 0.08em;
+  border-radius: 6px !important;
+}
+#p2-cue-label { color: var(--pr-muted) !important; }
+
+#p1-xp-bar {
+  background: linear-gradient(90deg, var(--pr-cyan), #7c8cff 55%, var(--pr-gold-2)) !important;
+  box-shadow: 0 0 8px rgba(94, 231, 255, 0.55);
+}
+
+.shot-clock-track {
+  height: 4px;
+  background: rgba(0, 0, 0, 0.45);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.shot-clock-fill {
+  background: linear-gradient(90deg, #22d3a0, var(--pr-gold-2));
+  box-shadow: 0 0 6px rgba(34, 211, 160, 0.5);
+}
+.shot-clock-fill.danger {
+  background: linear-gradient(90deg, #ff3b5c, #ff8a3b);
+  box-shadow: 0 0 10px rgba(255, 59, 92, 0.8);
+  animation: prPulse 0.6s ease-in-out infinite alternate;
+}
+@keyframes prPulse { from { opacity: 1; } to { opacity: 0.55; } }
+
+/* --- Boutons du HUD : « jetons » métalliques uniformes --- */
+#hud-center button {
+  position: relative;
+  min-height: 30px;
+  min-width: 30px;
+  border-radius: 9px !important;
+  background: linear-gradient(180deg, #24304b 0%, #141d31 100%) !important;
+  border: 1px solid rgba(245, 201, 91, 0.28) !important;
+  color: var(--pr-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 3px 8px rgba(0, 0, 0, 0.45) !important;
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease, filter 0.15s ease;
+}
+#hud-center button:hover {
+  border-color: var(--pr-gold-2) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 12px rgba(245, 201, 91, 0.35), 0 4px 10px rgba(0, 0, 0, 0.5) !important;
+  transform: translateY(-1px);
+}
+#hud-center button:active { transform: translateY(1px) scale(0.97); }
+#hud-center button:focus-visible,
+#right-controls button:focus-visible,
+.meta-card button:focus-visible {
+  outline: 2px solid var(--pr-cyan);
+  outline-offset: 2px;
+}
+
+/* Boutons de réglage principaux : capsules de couleur avec texte gravé */
+#btn-style, #btn-mode, #btn-diff {
+  font-family: var(--pr-display);
+  font-weight: 700 !important;
+  font-size: 12px !important;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding-left: 0.65rem !important;
+  padding-right: 0.65rem !important;
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.45);
+}
+#hud-center #btn-style {
+  background: linear-gradient(180deg, #ffd978 0%, #e0a43a 50%, #a8701d 100%) !important;
+  color: #2a1a03 !important;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+  border-color: rgba(255, 241, 193, 0.7) !important;
+}
+#hud-center #btn-mode {
+  background: linear-gradient(180deg, #3ee6a8 0%, #12a374 55%, #0a6b4c 100%) !important;
+  border-color: rgba(167, 255, 222, 0.55) !important;
+}
+#hud-center #btn-diff {
+  background: linear-gradient(180deg, #8f8bff 0%, #5a4fe0 55%, #34289a 100%) !important;
+  border-color: rgba(200, 196, 255, 0.55) !important;
+}
+#btn-pause {
+  font-family: var(--pr-display);
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+#hud-center #btn-pause.active {
+  background: linear-gradient(180deg, var(--pr-gold-1), var(--pr-gold-2) 45%, var(--pr-gold-3)) !important;
+  color: #2a1a03 !important;
+}
+
+/* Statut & arène */
+.pot-pill {
+  font-family: var(--pr-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 0.12rem 0.6rem;
+  background: linear-gradient(180deg, rgba(245, 201, 91, 0.28), rgba(122, 83, 22, 0.25));
+  border: 1px solid var(--pr-gold-line);
+  color: var(--pr-gold-1);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.15);
+}
+#status-banner {
+  font-family: var(--pr-display);
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.03em;
+  color: var(--pr-gold-1) !important;
+  text-shadow: 0 0 10px rgba(245, 201, 91, 0.45);
+}
+
+/* --- Table : écrin et éclairage --- */
+#pool-canvas {
+  border-radius: 22px !important;
+  box-shadow:
+    0 0 0 1px rgba(255, 241, 193, 0.22),
+    0 0 0 4px rgba(0, 0, 0, 0.55),
+    0 0 0 5px rgba(245, 201, 91, 0.28),
+    0 30px 70px rgba(0, 0, 0, 0.9),
+    0 0 140px rgba(56, 140, 220, 0.12) !important;
+}
+
+/* --- Jauge de force : tube métallique gradué --- */
+#power-wrapper > span:first-child,
+#right-controls span.uppercase {
+  font-family: var(--pr-display);
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.18em !important;
+  color: var(--pr-gold-2) !important;
+  text-shadow: 0 0 8px rgba(245, 201, 91, 0.35);
+}
+#power-track {
+  background:
+    repeating-linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0 1px, transparent 1px 10%),
+    linear-gradient(90deg, #070b15 0%, #18233b 50%, #070b15 100%) !important;
+  border: 2px solid transparent !important;
+  background-clip: padding-box;
+  box-shadow:
+    0 0 0 1px rgba(255, 241, 193, 0.35),
+    0 0 0 3px rgba(0, 0, 0, 0.6),
+    0 0 0 4px rgba(200, 144, 43, 0.45),
+    inset 0 0 14px rgba(0, 0, 0, 0.9),
+    0 12px 28px rgba(0, 0, 0, 0.6) !important;
+}
+#power-fill {
+  background: linear-gradient(180deg, #33f0b0 0%, #ffd34d 50%, #ff3b5c 100%) !important;
+  box-shadow: 0 0 18px rgba(255, 211, 77, 0.45), inset 0 0 10px rgba(255, 255, 255, 0.25);
+  opacity: 0.92;
+}
+#power-cue {
+  background: linear-gradient(180deg, #e8fbff 0%, #5ee7ff 8%, #fff1c1 12%, #e7c48a 45%, #8a5a22 80%, #1b120a 100%) !important;
+  box-shadow: 0 0 10px rgba(94, 231, 255, 0.5), 0 2px 6px rgba(0, 0, 0, 0.6) !important;
+}
+#power-pct {
+  font-family: var(--pr-display) !important;
+  font-size: 14px !important;
+  color: var(--pr-gold-1) !important;
+  text-shadow: 0 0 8px rgba(245, 201, 91, 0.5);
+}
+.power-last-marker {
+  background: var(--pr-cyan);
+  box-shadow: 0 0 8px var(--pr-cyan);
+}
+
+/* --- Pad d'effet : vraie bille blanche dans un écrin doré --- */
+#spin-pad {
+  background: radial-gradient(circle at 34% 28%, #ffffff 0%, #f3f5f9 28%, #c9cfdb 72%, #8d96a8 100%) !important;
+  border: 2px solid var(--pr-gold-2) !important;
+  box-shadow:
+    0 0 0 3px rgba(0, 0, 0, 0.55),
+    0 0 0 4px rgba(200, 144, 43, 0.5),
+    0 0 18px rgba(245, 201, 91, 0.25),
+    inset -4px -6px 10px rgba(0, 0, 0, 0.25) !important;
+}
+#spin-dot {
+  background: radial-gradient(circle at 35% 35%, #ff7a8c, #e0112f 60%, #7a0012) !important;
+  box-shadow: 0 0 8px rgba(255, 59, 92, 0.85) !important;
+}
+#btn-reset-spin {
+  font-family: var(--pr-display);
+  font-weight: 700;
+  font-size: 11px !important;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  text-decoration: none !important;
+  color: var(--pr-muted) !important;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  margin-top: 6px !important;
+}
+#btn-reset-spin:hover { color: var(--pr-gold-1) !important; border-color: var(--pr-gold-line); }
+
+#btn-aim-left, #btn-aim-right {
+  background: linear-gradient(180deg, #24304b 0%, #111a2d 100%) !important;
+  border: 1px solid rgba(245, 201, 91, 0.35) !important;
+  color: var(--pr-gold-1);
+  font-size: 15px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 4px 10px rgba(0, 0, 0, 0.5);
+  border-radius: 11px !important;
+}
+#btn-aim-left:hover, #btn-aim-right:hover { border-color: var(--pr-gold-2) !important; }
+
+/* --- Toast & bulles --- */
+#toast-msg {
+  font-family: var(--pr-display);
+  font-size: 15px !important;
+  letter-spacing: 0.03em;
+  color: var(--pr-gold-1) !important;
+  background: linear-gradient(180deg, rgba(20, 28, 48, 0.96), rgba(6, 10, 20, 0.96)) !important;
+  border: 1px solid var(--pr-gold-line) !important;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.6), 0 0 24px rgba(245, 201, 91, 0.25), 0 12px 30px rgba(0, 0, 0, 0.6) !important;
+}
+.chat-bubble {
+  background: linear-gradient(180deg, #ffffff, #e9edf5);
+  border: 1px solid var(--pr-gold-2);
+}
+.chat-popover {
+  background: var(--pr-glass) !important;
+  border: 1px solid var(--pr-gold-line) !important;
+}
+
+/* --- Fenêtres (pause, profil, arènes, roue, missions, boutique, fin de partie) --- */
+.meta-card, #gameover-modal > div {
+  background:
+    radial-gradient(ellipse at 50% -20%, rgba(245, 201, 91, 0.14), transparent 60%),
+    linear-gradient(165deg, #17223c 0%, #0b1222 60%, #070b16 100%) !important;
+  border: 1px solid var(--pr-gold-line) !important;
+  border-radius: 20px !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 1px rgba(0, 0, 0, 0.6),
+    0 0 40px rgba(245, 201, 91, 0.12),
+    0 30px 70px rgba(0, 0, 0, 0.8) !important;
+  animation: prCardIn 0.22s ease-out;
+}
+@keyframes prCardIn {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.meta-header {
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid rgba(245, 201, 91, 0.18);
+}
+.meta-header h2, #winner-title {
+  font-family: var(--pr-display);
+  font-weight: 700 !important;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: linear-gradient(180deg, var(--pr-gold-1) 0%, var(--pr-gold-2) 50%, var(--pr-gold-3) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  filter: drop-shadow(0 2px 6px rgba(245, 201, 91, 0.25));
+}
+.meta-close {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  transition: border-color 0.15s, color 0.15s;
+}
+.meta-close:hover { color: var(--pr-gold-1); border-color: var(--pr-gold-line); }
+.meta-subtitle { color: var(--pr-muted); }
+
+.meta-btn-primary, #btn-play-again {
+  font-family: var(--pr-display);
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #2a1a03 !important;
+  background: linear-gradient(180deg, var(--pr-gold-1) 0%, var(--pr-gold-2) 40%, var(--pr-gold-3) 100%) !important;
+  border: 1px solid rgba(255, 241, 193, 0.8);
+  border-radius: 12px !important;
+  text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 0 18px rgba(245, 201, 91, 0.25), 0 6px 14px rgba(0, 0, 0, 0.45);
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+.meta-btn-primary:hover:not(:disabled), #btn-play-again:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.meta-btn-primary:active:not(:disabled), #btn-play-again:active { transform: translateY(1px); }
+.meta-btn-primary:disabled {
+  background: linear-gradient(180deg, #3a4560, #232c42) !important;
+  color: #8892a8 !important;
+  text-shadow: none;
+  border-color: rgba(255, 255, 255, 0.1);
+  box-shadow: none;
+}
+.meta-btn-amber {
+  background: linear-gradient(180deg, #ff9a52, #e0602a) !important;
+  border: 1px solid rgba(255, 210, 170, 0.6);
+}
+.pause-btn-secondary {
+  background: linear-gradient(180deg, #1e2a44, #121a2d);
+  border: 1px solid rgba(245, 201, 91, 0.22);
+}
+.pause-btn-secondary:hover { border-color: var(--pr-gold-2); background: linear-gradient(180deg, #26355a, #16203a); }
+
+.meta-input {
+  background: rgba(0, 0, 0, 0.35);
+  border: 1px solid rgba(245, 201, 91, 0.3);
+}
+.meta-input:focus { outline: none; border-color: var(--pr-gold-2); box-shadow: 0 0 0 3px rgba(245, 201, 91, 0.18); }
+.meta-stat, .meta-cue-row, .meta-table-item {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015)) !important;
+  border: 1px solid rgba(255, 255, 255, 0.09) !important;
+  border-radius: 12px !important;
+}
+.meta-cue-row.equipped, .meta-table-item.active {
+  border-color: var(--pr-gold-2) !important;
+  box-shadow: 0 0 16px rgba(245, 201, 91, 0.2);
+}
+.meta-stat strong, .meta-table-prize {
+  font-family: var(--pr-display);
+  color: var(--pr-gold-1) !important;
+}
+.meta-table-title { font-family: var(--pr-display); letter-spacing: 0.04em; }
+
+#winner-rewards {
+  font-family: var(--pr-display);
+  font-size: 14px !important;
+  color: #a7ffd9 !important;
+  background: linear-gradient(180deg, rgba(34, 211, 160, 0.16), rgba(34, 211, 160, 0.06)) !important;
+  border-color: rgba(34, 211, 160, 0.4) !important;
+}
+
+/* Arrière-plan des fenêtres : plus sombre, flou léger */
+#pause-modal, #gameover-modal, #profile-modal, #tables-modal, #spin-modal, #missions-modal, #shop-modal, #vs-overlay {
+  background: radial-gradient(ellipse at center, rgba(8, 14, 28, 0.72), rgba(0, 0, 0, 0.9)) !important;
+}
+
+/* --- Écran VS --- */
+.vs-card {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(245, 201, 91, 0.2), transparent 60%),
+    linear-gradient(165deg, #17223c, #070b16) !important;
+  border: 1px solid var(--pr-gold-2) !important;
+  box-shadow: 0 0 50px rgba(245, 201, 91, 0.25), 0 30px 70px rgba(0, 0, 0, 0.85) !important;
+  animation: prVsIn 0.35s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+@keyframes prVsIn {
+  from { opacity: 0; transform: scale(0.85); }
+  to { opacity: 1; transform: none; }
+}
+.vs-arena, .vs-player {
+  font-family: var(--pr-display);
+  letter-spacing: 0.06em;
+}
+.vs-player { font-size: 1.35rem; text-transform: uppercase; }
+.vs-badge {
+  background: radial-gradient(circle at 35% 30%, var(--pr-gold-1), var(--pr-gold-2) 45%, var(--pr-gold-4)) !important;
+  color: #2a1a03 !important;
+  font-family: var(--pr-display);
+  font-size: 15px !important;
+  box-shadow: 0 0 0 2px rgba(0, 0, 0, 0.6), 0 0 26px rgba(245, 201, 91, 0.6) !important;
+}
+
+/* Barres de stats des cannes */
+.cue-stat-bar { background: rgba(0, 0, 0, 0.45); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.6); }
+
+/* Accessibilité : on coupe les animations décoratives si l'utilisateur le demande */
+@media (prefers-reduced-motion: reduce) {
+  #p1-card.border-amber-400::after, #p2-card.border-amber-400::after,
+  .shot-clock-fill.danger, .meta-card, .vs-card, #gameover-modal > div {
+    animation: none !important;
+  }
+}
+
+/* Petits écrans en paysage : on allège ombres et tailles de texte */
+@media (max-height: 540px) and (orientation: landscape) {
+  #p1-name, #p2-name { font-size: 13px; }
+  #hud-center #btn-style, #hud-center #btn-mode, #hud-center #btn-diff, #hud-center #btn-pause {
+    font-size: 10.5px !important;
+    letter-spacing: 0.01em;
+    padding-left: 0.4rem !important;
+    padding-right: 0.4rem !important;
+  }
+  #hud-center button { min-height: 0; min-width: 0; }
+  #status-banner { font-size: 12px !important; }
+  #pool-canvas {
+    box-shadow: 0 0 0 1px rgba(255, 241, 193, 0.22), 0 0 0 3px rgba(245, 201, 91, 0.25), 0 16px 40px rgba(0, 0, 0, 0.85) !important;
+  }
+}
+.meta-table-item .meta-btn-primary {
+  font-size: 12px !important;
+  letter-spacing: 0.03em;
+  padding: 0.5rem 0.4rem;
+  white-space: nowrap;
+}
